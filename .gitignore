@@ -9,3 +9,4 @@ __pycache__/
 env/
 .env
 installierte_spiele.json
+buzzer_firmware/config.h
