@@ -501,7 +501,7 @@ void buttonAktualisieren() {
     if (gehalten >= RESET_HOLD_MS) {
       holdAusgeloest = true;
       resetWifi();
-    } else if (gehalten >= SLEEP_HOLD_MS && status != Status::AP_SETUP) {
+    } else if (gehalten >= SLEEP_HOLD_MS) {
       Serial.printf("[BTN] 3s Hold → schlafen\n");
       holdAusgeloest = true;
       status = Status::SCHLAFEN;
@@ -629,13 +629,10 @@ void loop() {
       mdnsStartZeit = jetzt;
       blinkZeit     = jetzt;
     } else if (jetzt - wlanStartZeit >= WLAN_TIMEOUT) {
-      // Timeout → Zugangsdaten löschen und neu starten (AP-Modus)
-      Serial.println("WLAN-Timeout – Zugangsdaten löschen, Neustart");
-      prefs.begin("wifi", false);
-      prefs.clear();
-      prefs.end();
-      delay(500);
-      ESP.restart();
+      // Timeout → AP-Modus starten (Zugangsdaten bleiben gespeichert!)
+      Serial.println("WLAN-Timeout – AP-Modus");
+      WiFi.disconnect();
+      startAP();
     }
   }
 
