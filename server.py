@@ -2,7 +2,7 @@
 from flask import Flask, request, jsonify, send_from_directory, redirect, Response
 from flask_socketio import SocketIO, emit
 from werkzeug.utils import secure_filename
-import json, os, csv, io, subprocess, urllib.request, urllib.parse, sys, threading, signal
+import json, os, csv, io, subprocess, urllib.request, urllib.parse, sys, threading, signal, socket
 try:
     import requests as _requests
 except ImportError:
@@ -1676,10 +1676,31 @@ def _deaktiviere_alten_buzzer_service():
     except Exception:
         pass
 
+def _starte_mdns():
+    """Macht diesen PC als schlagfertig.local im Netzwerk bekannt."""
+    try:
+        from zeroconf import ServiceInfo, Zeroconf
+        ip = socket.gethostbyname(socket.gethostname())
+        info = ServiceInfo(
+            "_http._tcp.local.",
+            "schlagfertig._http._tcp.local.",
+            addresses=[socket.inet_aton(ip)],
+            port=5000,
+            properties={"path": "/"},
+        )
+        zc = Zeroconf()
+        zc.register_service(info)
+        print(f"mDNS: schlagfertig.local → {ip}")
+    except ImportError:
+        print("mDNS nicht verfügbar (pip install zeroconf)")
+    except Exception as e:
+        print(f"mDNS Fehler: {e}")
+
 if __name__ == "__main__":
     print("Schlagfertig Server startet...")
     print("Erreichbar unter: http://schlagfertig.local:5000")
     _deaktiviere_alten_buzzer_service()
+    threading.Thread(target=_starte_mdns, daemon=True).start()
     starte_quiz()
     print("Wartebildschirm gestartet!")
     socketio.run(app, host="0.0.0.0", port=5000, debug=False, allow_unsafe_werkzeug=True)

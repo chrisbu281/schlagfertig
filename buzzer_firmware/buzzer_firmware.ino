@@ -1,18 +1,21 @@
 /*
- * Schlagfertig Quiz – ESP32-C6 Buzzer Firmware
+ * Schlagfertig Quiz – ESP32-C6 Buzzer Firmware v2
  *
- * Verdrahtung (Common Anode RGB-Taster, LOW = LED an):
- *   GPIO  6 → RGB-Taster ①ON  (COM = GND an ②)  → Ein/Aus / Deep Sleep
- *   GPIO  7 → LED Rot−    (150–330Ω)
- *   GPIO  8 → LED Grün−   (150–330Ω)
- *   GPIO  9 → LED Blau−   (150–330Ω)
- *   GPIO 10 → Großer roter Buzzer-Knopf (Pin 1; Pin 2 → GND)
- *   GPIO  4 → CHRG  (TC4056A, Active-Low, ext. 10kΩ Pull-Up)
- *   GPIO  5 → STDBY (TC4056A, Active-Low, ext. 10kΩ Pull-Up)
+ * Erststart / Reset: LED Lila blinkt → Hotspot "Buzzer-N" offen
+ *   → QR-Code scannen → Konfigurationsseite → WLAN eingeben → fertig
  *
- * RGB-Taster kurz drücken → Deep Sleep aufwecken
- * RGB-Taster 3s halten    → Deep Sleep (~15µA)
- * Buzzer-Knopf drücken    → Buzz senden (wenn Buzzer frei)
+ * Normalbetrieb: LED Grün → Spielbereit
+ *
+ * Reset (WLAN-Daten löschen): RGB-Taster 10 s halten → LED Rot blinkt schnell
+ *
+ * Verdrahtung:
+ *   GPIO  6 → RGB-Taster ①  (GND an ②)   – Sleep (3 s) / Reset (10 s)
+ *   GPIO  7 → LED Rot−       (150–330Ω)
+ *   GPIO  8 → LED Grün−      (150–330Ω)
+ *   GPIO  9 → LED Blau−      (150–330Ω)
+ *   GPIO 10 → Buzzer-Knopf   (GND an Pin 2) – Spielsignal
+ *   GPIO  4 → CHRG  (TC4056A, Active-Low, 10kΩ Pull-Up)
+ *   GPIO  5 → STDBY (TC4056A, Active-Low, 10kΩ Pull-Up)
  *
  * Benötigte Bibliotheken (Arduino IDE → Bibliotheken verwalten):
  *   - "WebSockets" von Markus Sattler  (enthält SocketIOclient)
@@ -20,16 +23,21 @@
  */
 
 #include <WiFi.h>
+#include <WebServer.h>
+#include <DNSServer.h>
+#include <ESPmDNS.h>
+#include <Preferences.h>
 #include <SocketIOclient.h>
 #include <ArduinoJson.h>
 #include "esp_sleep.h"
+#include "captive_portal.h"
 #include "config.h"
 
 // ═══════════════════════════════════
 //  Pins
 // ═══════════════════════════════════
-#define PIN_BTN    6   // RGB-Taster: Ein/Aus / Deep Sleep
-#define PIN_BUZZ  10   // Großer roter Buzzer-Knopf: Spielsignal
+#define PIN_BTN    6   // RGB-Taster: Sleep / Reset
+#define PIN_BUZZ  10   // Großer Buzzer-Knopf: Spielsignal
 #define PIN_R      7
 #define PIN_G      8
 #define PIN_B      9
@@ -37,54 +45,79 @@
 #define PIN_STDBY  5
 
 // ═══════════════════════════════════
+//  Konfiguration
+// ═══════════════════════════════════
+#define AP_PASSWORT     "schlagfertig"   // Passwort des Setup-Hotspots
+#define MDNS_HOST       "schlagfertig"   // Server: schlagfertig.local
+static const IPAddress AP_IP(192, 168, 4, 1);
+static const IPAddress AP_MASK(255, 255, 255, 0);
+
+// ═══════════════════════════════════
 //  Timing
 // ═══════════════════════════════════
-static const unsigned long SLEEP_HOLD_MS  = 3000UL;
-static const unsigned long DEBOUNCE_MS    =   40UL;
-static const unsigned long BLINK_SCHNELL  =  200UL;
-static const unsigned long BLINK_LANGSAM  =  700UL;
-static const unsigned long BOOT_DAUER_MS  = 1000UL;
+static const unsigned long SLEEP_HOLD_MS  =  3000UL;
+static const unsigned long RESET_HOLD_MS  = 10000UL;
+static const unsigned long DEBOUNCE_MS    =    40UL;
+static const unsigned long BLINK_SCHNELL  =   200UL;
+static const unsigned long BLINK_LANGSAM  =   700UL;
+static const unsigned long BOOT_DAUER_MS  =  1000UL;
+static const unsigned long WLAN_TIMEOUT   = 20000UL;
+static const unsigned long MDNS_TIMEOUT   = 15000UL;
 
 // ═══════════════════════════════════
 //  Zustände
 // ═══════════════════════════════════
 enum class Status {
-  BOOT,       // Weiß – Startanimation
-  WLAN,       // Blau schnell – WLAN-Verbindung
-  SOCKET,     // Blau langsam – Server-Verbindung
-  BEREIT,     // Grün – Buzzer frei (oder Ladefarbe)
-  ERSTER,     // Weiß blinkend dann weiß – ich war erster!
-  GESPERRT,   // Rot – jemand anderes war schneller
-  SCHLAFEN    // LEDs aus → Deep Sleep
+  BOOT,
+  AP_SETUP,   // Lila blinkt – WLAN-Konfiguration nötig
+  WLAN,       // Blau schnell – WLAN verbinden
+  MDNS,       // Blau langsam – Server suchen
+  BEREIT,     // Grün (oder Ladefarbe)
+  ERSTER,     // Weiß blinkend – ich war erster!
+  GESPERRT,   // Rot – gesperrt
+  SCHLAFEN
 };
 
+// ═══════════════════════════════════
+//  Globale Objekte
+// ═══════════════════════════════════
+Preferences    prefs;
+WebServer      webServer(80);
+DNSServer      dnsServer;
 SocketIOclient sio;
-Status status = Status::BOOT;
 
-// Spiel-Zustand vom Server
+Status status   = Status::BOOT;
+String serverIP = "";
+
 bool warteschlangeLeer = true;
 bool ichBinErster      = false;
 
-// Button-Entprellung
-bool          btnStabil     = false;  // true = gedrückt
-bool          btnRohVorig   = true;   // HIGH = nicht gedrückt
-unsigned long btnAenderung  = 0;
-bool          btnGedrücktVar = false;
-unsigned long btnPressZeit  = 0;
+// Button PIN_BTN (Entprellung)
+bool          btnRohVorig    = true;
+unsigned long btnAenderung   = 0;
+bool          btnGedrückt    = false;
+unsigned long btnPressZeit   = 0;
 bool          holdAusgeloest = false;
+bool          btnStabil      = false;
 
-// LED-Blink-Timer
-unsigned long blinkZeit  = 0;
-bool          blinkPhase = false;
+// Button PIN_BUZZ (Entprellung)
+static bool          buzzRohVorig  = true;
+static bool          buzzGedrückt  = false;
+static unsigned long buzzAenderung = 0;
 
-// ERSTER-Blink-Zähler
-int ersterZaehler = 0;
+// LED
+unsigned long blinkZeit    = 0;
+bool          blinkPhase   = false;
+int           ersterZaehler = 0;
 
-unsigned long bootZeit = 0;
+unsigned long bootZeit      = 0;
+unsigned long wlanStartZeit = 0;
+unsigned long mdnsStartZeit = 0;
+
+int           scanAnzahl = -1;
 
 // ═══════════════════════════════════
-//  LED-Hilfsfunktionen
-//  Common Anode → LOW = an, HIGH = aus
+//  LED-Hilfsfunktionen (Common Anode)
 // ═══════════════════════════════════
 void led(bool r, bool g, bool b) {
   digitalWrite(PIN_R, r ? LOW : HIGH);
@@ -114,9 +147,103 @@ void buzzSenden() {
 void schlafen() {
   led(false, false, false);
   delay(100);
-  // GPIO6 LOW (Tasterdruck) weckt den ESP32-C6 auf
   esp_deep_sleep_enable_gpio_wakeup(1ULL << PIN_BTN, ESP_GPIO_WAKEUP_GPIO_LOW);
   esp_deep_sleep_start();
+}
+
+// ═══════════════════════════════════
+//  WLAN-Daten löschen und neu starten
+// ═══════════════════════════════════
+void resetWifi() {
+  // Rotes Blinken als Rückmeldung
+  for (int i = 0; i < 6; i++) {
+    led(true, false, false); delay(120);
+    led(false, false, false); delay(120);
+  }
+  prefs.begin("wifi", false);
+  prefs.clear();
+  prefs.end();
+  ESP.restart();
+}
+
+// ═══════════════════════════════════
+//  Captive-Portal Web-Server
+// ═══════════════════════════════════
+void handleRoot() {
+  String page = FPSTR(PORTAL_HTML);
+  page.replace("%NR%", String(BUZZER_NR));
+  webServer.send(200, "text/html; charset=utf-8", page);
+}
+
+void handleScan() {
+  String json = "[";
+  if (scanAnzahl > 0) {
+    bool first = true;
+    for (int i = 0; i < scanAnzahl; i++) {
+      if (WiFi.SSID(i).length() == 0) continue;
+      if (!first) json += ",";
+      json += "{\"ssid\":\"" + WiFi.SSID(i) +
+              "\",\"rssi\":" + WiFi.RSSI(i) + "}";
+      first = false;
+    }
+  }
+  json += "]";
+  webServer.send(200, "application/json", json);
+}
+
+void handleSave() {
+  String ssid = webServer.arg("ssid");
+  String pass = webServer.arg("password");
+  if (ssid.length() > 0) {
+    prefs.begin("wifi", false);
+    prefs.putString("ssid", ssid);
+    prefs.putString("pass", pass);
+    prefs.end();
+    webServer.send(200, "text/html; charset=utf-8", FPSTR(PORTAL_SAVING));
+    delay(1500);
+    ESP.restart();
+  } else {
+    webServer.sendHeader("Location", "/");
+    webServer.send(302, "text/plain", "");
+  }
+}
+
+void handleCaptive() {
+  webServer.sendHeader("Location", "http://192.168.4.1/");
+  webServer.send(302, "text/plain", "");
+}
+
+void startAP() {
+  status = Status::AP_SETUP;
+  blinkZeit = millis();
+
+  // WiFi-Scan starten (AP_STA = AP + Scan gleichzeitig)
+  WiFi.mode(WIFI_AP_STA);
+  WiFi.softAPConfig(AP_IP, AP_IP, AP_MASK);
+  String apSSID = "Buzzer-" + String(BUZZER_NR);
+  WiFi.softAP(apSSID.c_str(), AP_PASSWORT);
+  WiFi.scanNetworks(true);  // async
+
+  // DNS: alle Anfragen → 192.168.4.1
+  dnsServer.start(53, "*", AP_IP);
+
+  // Web-Server Routen
+  webServer.on("/",        HTTP_GET,  handleRoot);
+  webServer.on("/setup",   HTTP_GET,  handleRoot);
+  webServer.on("/scan",    HTTP_GET,  handleScan);
+  webServer.on("/save",    HTTP_POST, handleSave);
+  // Captive-Portal-Erkennung (iOS, Android, Windows)
+  webServer.on("/hotspot-detect.html",         HTTP_GET, handleCaptive);
+  webServer.on("/library/test/success.html",   HTTP_GET, handleCaptive);
+  webServer.on("/generate_204",                HTTP_GET, handleCaptive);
+  webServer.on("/gen_204",                     HTTP_GET, handleCaptive);
+  webServer.on("/connecttest.txt",             HTTP_GET, handleCaptive);
+  webServer.on("/ncsi.txt",                    HTTP_GET, handleCaptive);
+  webServer.on("/redirect",                    HTTP_GET, handleCaptive);
+  webServer.onNotFound(handleCaptive);
+  webServer.begin();
+
+  Serial.printf("AP gestartet: Buzzer-%d  PW: %s\n", BUZZER_NR, AP_PASSWORT);
 }
 
 // ═══════════════════════════════════
@@ -128,17 +255,19 @@ void sioEvent(socketIOmessageType_t type, uint8_t* payload, size_t len) {
     case sIOtype_CONNECT:
       status = Status::BEREIT;
       blinkZeit = millis();
+      Serial.println("Server verbunden – BEREIT");
       break;
 
     case sIOtype_DISCONNECT:
-      status = Status::SOCKET;
+      // Blau langsam blinken = Server-Suche
+      status = Status::MDNS;
       blinkZeit = millis();
+      mdnsStartZeit = millis();
       break;
 
     case sIOtype_EVENT: {
       DynamicJsonDocument doc(512);
       if (deserializeJson(doc, payload, len) != DeserializationError::Ok) break;
-
       String evt = doc[0] | "";
 
       if (evt == "state_update") {
@@ -146,7 +275,6 @@ void sioEvent(socketIOmessageType_t type, uint8_t* payload, size_t len) {
         warteschlangeLeer = (wq.size() == 0);
         ichBinErster = (!warteschlangeLeer &&
                         wq[0]["nr"].as<int>() == BUZZER_NR);
-
         if (warteschlangeLeer) {
           status = Status::BEREIT;
         } else if (ichBinErster) {
@@ -161,7 +289,6 @@ void sioEvent(socketIOmessageType_t type, uint8_t* payload, size_t len) {
         }
       }
 
-      // Buzzer wieder freigeben (Moderator-Befehl)
       if (evt == "buzzer_freigeben" || evt == "buzzer_status_reset") {
         warteschlangeLeer = true;
         ichBinErster      = false;
@@ -171,8 +298,7 @@ void sioEvent(socketIOmessageType_t type, uint8_t* payload, size_t len) {
       break;
     }
 
-    default:
-      break;
+    default: break;
   }
 }
 
@@ -185,22 +311,31 @@ void ledAktualisieren() {
   switch (status) {
 
     case Status::BOOT:
-      led(true, true, true);  // Weiß
+      led(true, true, true);
+      break;
+
+    case Status::AP_SETUP:
+      // Lila (Rot + Blau) blinkt langsam
+      if (jetzt - blinkZeit >= BLINK_LANGSAM) {
+        blinkZeit  = jetzt;
+        blinkPhase = !blinkPhase;
+      }
+      led(blinkPhase, false, blinkPhase);
       break;
 
     case Status::WLAN:
-      // Blau schnell blinken
+      // Blau schnell
       if (jetzt - blinkZeit >= BLINK_SCHNELL) {
-        blinkZeit = jetzt;
+        blinkZeit  = jetzt;
         blinkPhase = !blinkPhase;
       }
       led(false, false, blinkPhase);
       break;
 
-    case Status::SOCKET:
-      // Blau langsam blinken
+    case Status::MDNS:
+      // Blau langsam
       if (jetzt - blinkZeit >= BLINK_LANGSAM) {
-        blinkZeit = jetzt;
+        blinkZeit  = jetzt;
         blinkPhase = !blinkPhase;
       }
       led(false, false, blinkPhase);
@@ -210,9 +345,8 @@ void ledAktualisieren() {
       bool laedt = (digitalRead(PIN_CHRG)  == LOW);
       bool voll  = (digitalRead(PIN_STDBY) == LOW);
       if (laedt && !voll) {
-        // Rot pulsieren = lädt
         if (jetzt - blinkZeit >= BLINK_LANGSAM) {
-          blinkZeit = jetzt;
+          blinkZeit  = jetzt;
           blinkPhase = !blinkPhase;
         }
         led(blinkPhase, false, false);
@@ -225,7 +359,6 @@ void ledAktualisieren() {
     }
 
     case Status::ERSTER:
-      // 3× Weiß blinken (100ms an / 150ms aus), dann dauerhaft Weiß
       if (ersterZaehler < 6) {
         unsigned long interval = blinkPhase ? 100UL : 150UL;
         if (jetzt - blinkZeit >= interval) {
@@ -235,12 +368,12 @@ void ledAktualisieren() {
         }
         led(blinkPhase, blinkPhase, blinkPhase);
       } else {
-        led(true, true, true);  // dauerhaft Weiß
+        led(true, true, true);
       }
       break;
 
     case Status::GESPERRT:
-      led(true, false, false);  // Rot
+      led(true, false, false);
       break;
 
     case Status::SCHLAFEN:
@@ -250,7 +383,7 @@ void ledAktualisieren() {
 }
 
 // ═══════════════════════════════════
-//  RGB-Taster: Sleep / Wake (GPIO6)
+//  RGB-Taster: Sleep / Reset (GPIO6)
 // ═══════════════════════════════════
 void buttonAktualisieren() {
   unsigned long jetzt = millis();
@@ -261,25 +394,30 @@ void buttonAktualisieren() {
     btnAenderung = jetzt;
     btnRohVorig  = rohGedrückt;
   }
-
   if (jetzt - btnAenderung < DEBOUNCE_MS) return;
 
   bool jetzStabil = rohGedrückt;
 
-  if (jetzStabil && !btnGedrücktVar) {
-    btnGedrücktVar = true;
+  if (jetzStabil && !btnGedrückt) {
+    btnGedrückt    = true;
     btnPressZeit   = jetzt;
     holdAusgeloest = false;
 
-  } else if (!jetzStabil && btnGedrücktVar) {
-    btnGedrücktVar = false;
+  } else if (!jetzStabil && btnGedrückt) {
+    btnGedrückt = false;
 
-  } else if (jetzStabil && btnGedrücktVar && !holdAusgeloest) {
-    // 3s halten → Deep Sleep
-    if (jetzt - btnPressZeit >= SLEEP_HOLD_MS) {
+  } else if (jetzStabil && btnGedrückt && !holdAusgeloest) {
+    unsigned long gehalten = jetzt - btnPressZeit;
+
+    if (gehalten >= RESET_HOLD_MS) {
+      // 10 s: WLAN-Daten löschen
+      holdAusgeloest = true;
+      resetWifi();
+    } else if (gehalten >= SLEEP_HOLD_MS && status != Status::AP_SETUP) {
+      // 3 s: Deep Sleep (nicht im Setup-Modus)
       holdAusgeloest = true;
       status = Status::SCHLAFEN;
-      schlafen();  // kehrt nicht zurück
+      schlafen();
     }
   }
 
@@ -289,10 +427,6 @@ void buttonAktualisieren() {
 // ═══════════════════════════════════
 //  Buzzer-Knopf: Spielsignal (GPIO10)
 // ═══════════════════════════════════
-static bool          buzzRohVorig   = true;
-static bool          buzzGedrückt   = false;
-static unsigned long buzzAenderung  = 0;
-
 void buzzerKnopfAktualisieren() {
   unsigned long jetzt = millis();
 
@@ -302,13 +436,11 @@ void buzzerKnopfAktualisieren() {
     buzzAenderung = jetzt;
     buzzRohVorig  = rohGedrückt;
   }
-
   if (jetzt - buzzAenderung < DEBOUNCE_MS) return;
 
   bool jetzStabil = rohGedrückt;
 
   if (jetzStabil && !buzzGedrückt) {
-    // Flanke: Drücken → Buzz senden (nur wenn Buzzer frei)
     buzzGedrückt = true;
     if (status == Status::BEREIT) {
       buzzSenden();
@@ -324,22 +456,17 @@ void buzzerKnopfAktualisieren() {
 void setup() {
   Serial.begin(115200);
 
-  // Pins konfigurieren
   pinMode(PIN_BTN,   INPUT_PULLUP);
   pinMode(PIN_BUZZ,  INPUT_PULLUP);
   pinMode(PIN_R,     OUTPUT);
   pinMode(PIN_G,     OUTPUT);
   pinMode(PIN_B,     OUTPUT);
-  pinMode(PIN_CHRG,  INPUT);  // ext. 10kΩ Pull-Up auf 3V3
-  pinMode(PIN_STDBY, INPUT);  // ext. 10kΩ Pull-Up auf 3V3
+  pinMode(PIN_CHRG,  INPUT);
+  pinMode(PIN_STDBY, INPUT);
 
-  // Boot-LED Weiß
-  led(true, true, true);
+  led(true, true, true);  // Weiß beim Boot
   bootZeit = millis();
   status   = Status::BOOT;
-
-  // WLAN starten (läuft im Hintergrund während Boot-Animation)
-  WiFi.begin(WLAN_SSID, WLAN_PASSWORT);
 
   Serial.printf("Buzzer %d startet...\n", BUZZER_NR);
 }
@@ -354,27 +481,82 @@ void loop() {
   if (status == Status::BOOT) {
     led(true, true, true);
     if (jetzt - bootZeit >= BOOT_DAUER_MS) {
-      status    = Status::WLAN;
-      blinkZeit = jetzt;
-      Serial.println("WLAN verbinden...");
+      // Gespeicherte WLAN-Daten prüfen
+      prefs.begin("wifi", true);
+      String ssid = prefs.getString("ssid", "");
+      String pass = prefs.getString("pass", "");
+      prefs.end();
+
+      if (ssid.length() > 0) {
+        // Gespeicherte Daten → WLAN verbinden
+        Serial.printf("WLAN: %s\n", ssid.c_str());
+        WiFi.mode(WIFI_STA);
+        WiFi.begin(ssid.c_str(), pass.c_str());
+        status       = Status::WLAN;
+        wlanStartZeit = jetzt;
+        blinkZeit     = jetzt;
+      } else {
+        // Keine Daten → Hotspot aufmachen
+        startAP();
+      }
     }
     return;
   }
 
-  // ── WLAN-Verbindung abwarten ──
+  // ── AP-Setup-Modus ──
+  if (status == Status::AP_SETUP) {
+    // Scan-Ergebnis abholen
+    if (scanAnzahl < 0) {
+      int n = WiFi.scanComplete();
+      if (n >= 0) scanAnzahl = n;
+    }
+    dnsServer.processNextRequest();
+    webServer.handleClient();
+    buttonAktualisieren();
+    ledAktualisieren();
+    return;
+  }
+
+  // ── WLAN verbinden ──
   if (status == Status::WLAN) {
     if (WiFi.status() == WL_CONNECTED) {
       Serial.print("WLAN verbunden: ");
       Serial.println(WiFi.localIP());
-      status    = Status::SOCKET;
-      blinkZeit = jetzt;
-      sio.begin(SERVER_IP, SERVER_PORT, "/socket.io/?EIO=4");
-      sio.onEvent(sioEvent);
+      status        = Status::MDNS;
+      mdnsStartZeit = jetzt;
+      blinkZeit     = jetzt;
+      MDNS.begin("buzzer");  // eigene mDNS-Ankündigung (optional)
+    } else if (jetzt - wlanStartZeit >= WLAN_TIMEOUT) {
+      // Timeout → zurück zum Hotspot
+      Serial.println("WLAN-Timeout – AP-Modus");
+      startAP();
     }
   }
 
-  // ── SocketIO Loop (immer) ──
-  if (status != Status::WLAN) {
+  // ── Server per mDNS suchen ──
+  if (status == Status::MDNS) {
+    if (WiFi.status() != WL_CONNECTED) {
+      status        = Status::WLAN;
+      wlanStartZeit = jetzt;
+      blinkZeit     = jetzt;
+    } else {
+      IPAddress addr = MDNS.queryHost(MDNS_HOST, 2000);
+      if (addr != IPAddress(0, 0, 0, 0)) {
+        serverIP = addr.toString();
+        Serial.print("Server gefunden: ");
+        Serial.println(serverIP);
+        sio.begin(serverIP.c_str(), SERVER_PORT, "/socket.io/?EIO=4");
+        sio.onEvent(sioEvent);
+        // Status wechselt auf BEREIT sobald sIOtype_CONNECT kommt
+      }
+      // Bei Timeout nach WLAN_TIMEOUT ms immer noch versuchen (kein Abbruch)
+    }
+  }
+
+  // ── SocketIO Loop ──
+  if (status == Status::BEREIT ||
+      status == Status::ERSTER  ||
+      status == Status::GESPERRT) {
     sio.loop();
   }
 
