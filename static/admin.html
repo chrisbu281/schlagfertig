@@ -140,6 +140,47 @@ input[type="file"] {
   font-size: 13px; color: var(--muted);
 }
 
+/* Warteschlange */
+.queue-section {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 18px 20px;
+  margin-bottom: 28px;
+}
+.queue-header {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 10px;
+}
+.queue-label {
+  font-size: 11px; font-weight: 700; letter-spacing: 1.5px;
+  text-transform: uppercase; color: var(--muted);
+}
+.queue-empty { font-size: 13px; color: var(--muted); }
+.queue-list { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.queue-item {
+  display: flex; align-items: center; gap: 10px;
+  font-size: 14px; font-weight: 600;
+  background: var(--code-bg); border-radius: 9px; padding: 9px 14px;
+}
+.queue-pos {
+  font-size: 11px; font-weight: 700; color: var(--muted);
+  min-width: 20px;
+}
+.queue-nr { flex: 1; }
+.queue-ms { font-size: 11px; color: var(--muted); font-weight: 400; }
+.queue-erster { background: #fef9c3; color: #854d0e; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .queue-erster { background: #422006; color: #fde68a; }
+}
+.btn-freigeben {
+  padding: 7px 18px; border-radius: 9px; border: none;
+  background: var(--green); color: #fff; font-size: 13px;
+  font-weight: 700; cursor: pointer; transition: opacity .15s;
+}
+.btn-freigeben:hover { opacity: .85; }
+.btn-freigeben:disabled { opacity: .35; cursor: default; }
+
 /* Toast */
 .toast {
   position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
@@ -176,6 +217,16 @@ input[type="file"] {
   Schlagfertig Admin
 </h1>
 <p class="sub">Buzzer-Verwaltung · OTA-Firmware · Echtzeit-Status</p>
+
+<div class="queue-section">
+  <div class="queue-header">
+    <span class="queue-label">Spielstatus · Warteschlange</span>
+    <button class="btn-freigeben" id="btn-freigeben" onclick="freigeben()" disabled>Freigeben</button>
+  </div>
+  <ul class="queue-list" id="queue-list">
+    <li class="queue-empty" id="queue-empty">Kein Buzzer gedrückt</li>
+  </ul>
+</div>
 
 <div class="section">
   <div class="section-title">Verbundene Buzzer</div>
@@ -214,6 +265,10 @@ socket.on('connect', () => {
 socket.on('admin_buzzer_update', info => {
   buzzer[info.nr] = info;
   renderKarte(info);
+});
+
+socket.on('state_update', state => {
+  renderQueue(state.warteschlange || []);
 });
 
 function ladeGeraete() {
@@ -295,6 +350,32 @@ function renderKarte(info) {
     document.getElementById('empty').style.display = 'none';
   }
   el.innerHTML = html;
+}
+
+function renderQueue(wq) {
+  const list = document.getElementById('queue-list');
+  const btn  = document.getElementById('btn-freigeben');
+  if (!wq || wq.length === 0) {
+    list.innerHTML = '<li class="queue-empty" id="queue-empty">Kein Buzzer gedrückt</li>';
+    btn.disabled = true;
+    return;
+  }
+  btn.disabled = false;
+  list.innerHTML = wq.map((e, i) => {
+    const cls = i === 0 ? 'queue-item queue-erster' : 'queue-item';
+    const pos = i === 0 ? '🥇' : `${i + 1}.`;
+    const ms = e.ms ? `${e.ms} ms` : '';
+    return `<li class="${cls}">
+      <span class="queue-pos">${pos}</span>
+      <span class="queue-nr">Buzzer ${e.nr}</span>
+      <span class="queue-ms">${ms}</span>
+    </li>`;
+  }).join('');
+}
+
+function freigeben() {
+  socket.emit('mod_freigeben');
+  toast('Freigegeben – alle Buzzer wieder bereit');
 }
 
 function rssiZuBars(rssi) {

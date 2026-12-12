@@ -1021,7 +1021,13 @@ def on_buzzer(data):
     if nr is not None:
         buzzer_zuletzt[nr] = _time.time()
         socketio.emit('buzzer_status_update', {'nr': nr, 'ts': buzzer_zuletzt[nr]})
-    socketio.emit('state_update', spiel_state)
+        # Admin-Karte aktualisieren (zeigt letzten Buzz)
+        if nr in buzzer_geraete:
+            buzzer_geraete[nr]['zuletzt_gedrückt'] = buzzer_zuletzt[nr]
+            socketio.emit('admin_buzzer_update', buzzer_geraete[nr])
+    # state_update NUR an Browser-Clients (ESP32-SIDs überspringen)
+    esp_sids = list(sid_zu_nr.keys())
+    socketio.emit('state_update', spiel_state, skip_sid=esp_sids if esp_sids else None)
     # Popup nur für den ersten Spieler in der Warteschlange anzeigen
     if neu and len(spiel_state['warteschlange']) == 1:
         _starte_popup_timer()
