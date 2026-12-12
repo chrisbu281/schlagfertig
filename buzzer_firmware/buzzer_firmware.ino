@@ -30,6 +30,7 @@
 #include <ArduinoJson.h>
 #include <HTTPUpdate.h>
 #include "esp_sleep.h"
+#include "driver/gpio.h"
 #include "captive_portal.h"
 #include "config.h"
 
@@ -185,9 +186,12 @@ void otaUpdate(String url) {
 void schlafen() {
   led(false, false, false);
   delay(100);
-  // Button muss losgelassen sein, sonst sofortiges Aufwachen (LOW-Level wakeup)
+  // Button muss losgelassen sein, bevor wir schlafen (LOW-Level wakeup)
   while (digitalRead(PIN_BTN) == LOW) { delay(10); }
-  delay(100);
+  delay(200);
+  // GPIO-Hold: hält den PULLUP während Deep Sleep aufrecht,
+  // sonst floated der Pin auf LOW und der ESP wacht sofort wieder auf.
+  gpio_hold_en((gpio_num_t)PIN_BTN);
   gpio_wakeup_enable((gpio_num_t)PIN_BTN, GPIO_INTR_LOW_LEVEL);
   esp_sleep_enable_gpio_wakeup();
   esp_deep_sleep_start();
@@ -541,8 +545,11 @@ void setup() {
   // Nach Deep-Sleep via GPIO aufgewacht: warten bis Button losgelassen ist,
   // damit der Aufwach-Druck nicht als neuer Kurz-Druck (→ Schlafen) gilt.
   if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO) {
+    // GPIO-Hold freigeben, damit pinMode() wieder normal funktioniert
+    gpio_hold_dis((gpio_num_t)PIN_BTN);
     delay(200);
     pinMode(PIN_BTN, INPUT_PULLUP);
+    // Warten bis der Aufwach-Druck losgelassen ist
     while (digitalRead(PIN_BTN) == LOW) { delay(10); }
     delay(300);
   }
