@@ -539,6 +539,15 @@ void buzzerKnopfAktualisieren() {
 void setup() {
   Serial.begin(115200);
 
+  // Nach Deep-Sleep via GPIO aufgewacht: warten bis Button losgelassen ist,
+  // damit der Aufwach-Druck nicht als neuer Kurz-Druck (→ Schlafen) gilt.
+  if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO) {
+    delay(200);
+    pinMode(PIN_BTN, INPUT_PULLUP);
+    while (digitalRead(PIN_BTN) == LOW) { delay(10); }
+    delay(300);
+  }
+
   pinMode(PIN_BTN,   INPUT_PULLUP);
   pinMode(PIN_BUZZ,  INPUT_PULLUP);
   pinMode(PIN_R,     OUTPUT);
