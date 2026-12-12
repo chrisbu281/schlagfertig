@@ -593,9 +593,13 @@ void loop() {
       blinkZeit     = jetzt;
       MDNS.begin("buzzer");  // eigene mDNS-Ankündigung (optional)
     } else if (jetzt - wlanStartZeit >= WLAN_TIMEOUT) {
-      // Timeout → zurück zum Hotspot
-      Serial.println("WLAN-Timeout – AP-Modus");
-      startAP();
+      // Timeout → Zugangsdaten löschen und neu starten (AP-Modus)
+      Serial.println("WLAN-Timeout – Zugangsdaten löschen, Neustart");
+      prefs.begin("wifi", false);
+      prefs.clear();
+      prefs.end();
+      delay(500);
+      ESP.restart();
     }
   }
 
