@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Schlagfertig Admin</title>
+<style>
+:root {
+  --bg:       #f0f0f5;
+  --surface:  #ffffff;
+  --fg:       #111827;
+  --muted:    #6b7280;
+  --border:   #e0e0ea;
+  --code-bg:  #f4f4f8;
+  --green:    #22c55e;
+  --red:      #ef4444;
+  --blue:     #3b82f6;
+  --amber:    #f59e0b;
+  --cyan:     #06b6d4;
+  --purple:   #a855f7;
+  --accent:   #667eea;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d0d1a; --surface: #17182b; --fg: #f1f5f9;
+    --muted: #94a3b8; --border: #252640; --code-bg: #1e1f35;
+    color-scheme: dark;
+  }
+}
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: system-ui, -apple-system, sans-serif;
+  background: var(--bg);
+  color: var(--fg);
+  padding: 20px max(16px, env(safe-area-inset-left,0));
+  padding-right: max(16px, env(safe-area-inset-right,0));
+  padding-bottom: 40px;
+}
+h1 {
+  font-size: 22px; font-weight: 700; letter-spacing: -.3px;
+  display: flex; align-items: center; gap: 10px; margin-bottom: 6px;
+}
+.sub { font-size: 13px; color: var(--muted); margin-bottom: 24px; }
+.section { margin-bottom: 28px; }
+.section-title {
+  font-size: 11px; font-weight: 700; letter-spacing: 1.5px;
+  text-transform: uppercase; color: var(--muted);
+  margin-bottom: 10px;
+}
+
+/* Buzzer grid */
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 18px;
+  transition: box-shadow .2s;
+}
+.card:hover { box-shadow: 0 4px 16px rgba(0,0,0,.08); }
+.card-header {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 14px;
+}
+.card-nr {
+  font-size: 20px; font-weight: 700; letter-spacing: -.5px;
+}
+.badge {
+  font-size: 11px; font-weight: 600; padding: 3px 9px;
+  border-radius: 20px; display: inline-flex; align-items: center; gap: 4px;
+}
+.badge-online  { background: #dcfce7; color: #16a34a; }
+.badge-offline { background: #fee2e2; color: #b91c1c; }
+@media (prefers-color-scheme: dark) {
+  .badge-online  { background: #14532d; color: #86efac; }
+  .badge-offline { background: #450a0a; color: #fca5a5; }
+}
+
+.info-row {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 12px; color: var(--muted); margin-bottom: 7px;
+}
+.info-row span:last-child { color: var(--fg); font-weight: 500; }
+
+.rssi-bar {
+  display: flex; align-items: flex-end; gap: 2px; height: 14px;
+}
+.rssi-bar .b {
+  width: 4px; border-radius: 2px; background: var(--border);
+  transition: background .3s;
+}
+.rssi-bar .b.on { background: var(--green); }
+
+.charge-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  display: inline-block; margin-right: 4px;
+}
+
+.btn {
+  width: 100%; padding: 9px; border-radius: 9px; border: none;
+  font-size: 13px; font-weight: 600; cursor: pointer;
+  margin-top: 12px; transition: opacity .15s;
+}
+.btn:hover { opacity: .85; }
+.btn-test { background: var(--accent); color: #fff; }
+.btn-sm {
+  padding: 7px 14px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--fg); font-size: 12px;
+  font-weight: 600; cursor: pointer; transition: background .15s;
+}
+.btn-sm:hover { background: var(--code-bg); }
+.btn-ota  { background: #7c3aed; color: #fff; border: none; }
+
+/* Empty state */
+.empty {
+  grid-column: 1 / -1;
+  background: var(--surface);
+  border: 1px dashed var(--border);
+  border-radius: 14px;
+  padding: 32px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+/* OTA */
+.ota-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 20px;
+}
+.ota-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 12px; }
+.fw-info { font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+#fw-info-text { font-weight: 500; color: var(--fg); }
+
+input[type="file"] {
+  font-size: 13px; color: var(--muted);
+}
+
+/* Toast */
+.toast {
+  position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+  background: #1f2937; color: #fff; border-radius: 10px;
+  padding: 10px 20px; font-size: 13px; font-weight: 500;
+  opacity: 0; transition: opacity .3s; pointer-events: none; z-index: 99;
+  white-space: nowrap;
+}
+.toast.show { opacity: 1; }
+
+/* Ping dot animation */
+@keyframes ping {
+  0% { transform: scale(1); opacity: 1; }
+  100% { transform: scale(1.8); opacity: 0; }
+}
+.ping-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: var(--green);
+  position: relative; display: inline-block;
+}
+.ping-dot::after {
+  content: '';
+  position: absolute; inset: 0; border-radius: 50%;
+  background: var(--green);
+  animation: ping 1.5s cubic-bezier(0,0,.2,1) infinite;
+}
+</style>
+</head>
+<body>
+
+<h1>
+  <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="10"/><path d="M12 8v4l3 3"/>
+  </svg>
+  Schlagfertig Admin
+</h1>
+<p class="sub">Buzzer-Verwaltung · OTA-Firmware · Echtzeit-Status</p>
+
+<div class="section">
+  <div class="section-title">Verbundene Buzzer</div>
+  <div class="grid" id="grid">
+    <div class="empty" id="empty">Warte auf Buzzer-Verbindungen…</div>
+  </div>
+</div>
+
+<div class="section">
+  <div class="section-title">Firmware-Update (OTA)</div>
+  <div class="ota-box">
+    <div class="fw-info">Aktuelle Firmware auf Server: <span id="fw-info-text">lade…</span></div>
+    <label style="font-size:13px;font-weight:600;display:block;margin-bottom:8px;">
+      Neue Firmware hochladen (.bin):
+    </label>
+    <input type="file" id="fw-file" accept=".bin">
+    <div class="ota-row">
+      <button class="btn-sm" onclick="uploadFirmware()">Hochladen</button>
+      <button class="btn-sm btn-ota" onclick="otaAlle()">Update → Alle Buzzer</button>
+    </div>
+    <div id="ota-status" style="font-size:12px;color:var(--muted);margin-top:8px;"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="/sio.js"></script>
+<script>
+const socket = io();
+const buzzer = {};  // nr → Daten
+
+socket.on('connect', () => {
+  ladeGeraete();
+});
+
+socket.on('admin_buzzer_update', info => {
+  buzzer[info.nr] = info;
+  renderKarte(info);
+});
+
+function ladeGeraete() {
+  fetch('/api/buzzer/geraete').then(r => r.json()).then(daten => {
+    Object.values(daten).forEach(info => {
+      buzzer[info.nr] = info;
+      renderKarte(info);
+    });
+  }).catch(() => {});
+  ladeFirmwareInfo();
+}
+
+function ladeFirmwareInfo() {
+  fetch('/api/firmware/status').then(r => r.json()).then(d => {
+    const el = document.getElementById('fw-info-text');
+    if (d.vorhanden) {
+      const kb = Math.round(d.groesse / 1024);
+      el.textContent = `${d.datum} · ${kb} KB`;
+    } else {
+      el.textContent = 'noch keine Firmware hochgeladen';
+    }
+  }).catch(() => {});
+}
+
+function renderKarte(info) {
+  const id = 'karte-' + info.nr;
+  const online = info.online;
+
+  const rssi = info.rssi || -100;
+  const bars = rssiZuBars(rssi);
+  const barHTML = [1,2,3,4].map((n, i) => {
+    const h = 4 + i * 3;
+    return `<div class="b${i < bars ? ' on' : ''}" style="height:${h}px"></div>`;
+  }).join('');
+
+  let ladeHTML = '';
+  if (info.laedt && !info.voll) {
+    ladeHTML = `<span class="charge-dot" style="background:var(--red)"></span>lädt`;
+  } else if (info.voll) {
+    ladeHTML = `<span class="charge-dot" style="background:var(--cyan)"></span>voll`;
+  } else {
+    ladeHTML = `<span class="charge-dot" style="background:var(--green)"></span>OK`;
+  }
+
+  const sekStr = info.sekunden_seit_ping != null
+    ? `vor ${Math.round(info.sekunden_seit_ping)}s`
+    : '—';
+
+  const html = `
+    <div class="card-header">
+      <div class="card-nr">Buzzer ${info.nr}</div>
+      <span class="badge ${online ? 'badge-online' : 'badge-offline'}">
+        ${online ? '<span class="ping-dot"></span>' : ''}
+        ${online ? 'Online' : 'Offline'}
+      </span>
+    </div>
+    <div class="info-row"><span>Signal</span>
+      <span><div class="rssi-bar">${barHTML}</div></span>
+    </div>
+    <div class="info-row"><span>RSSI</span><span>${rssi} dBm</span></div>
+    <div class="info-row"><span>Akku</span><span>${ladeHTML}</span></div>
+    <div class="info-row"><span>Firmware</span><span>${info.version || '?'}</span></div>
+    <div class="info-row"><span>Letzter Ping</span><span>${sekStr}</span></div>
+    <div style="display:flex;gap:8px;margin-top:12px">
+      <button class="btn btn-test" style="flex:1" onclick="testBuzzer(${info.nr})" ${online ? '' : 'disabled'}>
+        LED testen
+      </button>
+      <button class="btn-sm btn-ota" onclick="otaEiner(${info.nr})" ${online ? '' : 'disabled'}>
+        OTA
+      </button>
+    </div>`;
+
+  let el = document.getElementById(id);
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'card';
+    el.id = id;
+    document.getElementById('grid').appendChild(el);
+    document.getElementById('empty').style.display = 'none';
+  }
+  el.innerHTML = html;
+}
+
+function rssiZuBars(rssi) {
+  if (rssi >= -55) return 4;
+  if (rssi >= -65) return 3;
+  if (rssi >= -75) return 2;
+  if (rssi >= -85) return 1;
+  return 0;
+}
+
+function testBuzzer(nr) {
+  socket.emit('admin_test_buzzer', {nr});
+  toast('Test-Signal an Buzzer ' + nr + ' gesendet');
+}
+
+function otaEiner(nr) {
+  if (!confirm(`OTA-Update an Buzzer ${nr} senden?`)) return;
+  socket.emit('admin_ota_start', {nr});
+  toast('OTA-Start an Buzzer ' + nr + ' gesendet');
+}
+
+function otaAlle() {
+  const online = Object.values(buzzer).filter(b => b.online).length;
+  if (online === 0) { toast('Keine Buzzer online'); return; }
+  if (!confirm(`OTA-Update an alle ${online} online Buzzer senden?`)) return;
+  socket.emit('admin_ota_start', {});
+  toast(`OTA-Start an ${online} Buzzer gesendet`);
+}
+
+function uploadFirmware() {
+  const file = document.getElementById('fw-file').files[0];
+  if (!file) { toast('Bitte zuerst eine .bin-Datei auswählen'); return; }
+  const form = new FormData();
+  form.append('firmware', file);
+  document.getElementById('ota-status').textContent = 'Lade hoch…';
+  fetch('/api/firmware/upload', {method: 'POST', body: form})
+    .then(r => r.json())
+    .then(d => {
+      if (d.status === 'ok') {
+        const kb = Math.round(d.groesse / 1024);
+        document.getElementById('ota-status').textContent = `✓ Hochgeladen (${kb} KB)`;
+        ladeFirmwareInfo();
+        toast('Firmware hochgeladen!');
+      } else {
+        document.getElementById('ota-status').textContent = 'Fehler: ' + (d.error || '?');
+      }
+    })
+    .catch(() => {
+      document.getElementById('ota-status').textContent = 'Verbindungsfehler';
+    });
+}
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  setTimeout(() => el.classList.remove('show'), 2800);
+}
+</script>
+</body>
+</html>

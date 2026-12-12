@@ -29,6 +29,7 @@
 #include <Preferences.h>
 #include <SocketIOclient.h>
 #include <ArduinoJson.h>
+#include <HTTPUpdate.h>
 #include "esp_sleep.h"
 #include "captive_portal.h"
 #include "config.h"
@@ -113,6 +114,8 @@ int           ersterZaehler = 0;
 unsigned long bootZeit      = 0;
 unsigned long wlanStartZeit = 0;
 unsigned long mdnsStartZeit = 0;
+unsigned long letzterPing   = 0;
+static const unsigned long PING_INTERVAL = 30000UL;
 
 int           scanAnzahl = -1;
 
@@ -139,6 +142,43 @@ void buzzSenden() {
   String payload;
   serializeJson(doc, payload);
   sio.sendEVENT(payload);
+}
+
+// ═══════════════════════════════════
+//  Heartbeat an Server senden
+// ═══════════════════════════════════
+void sendHeartbeat() {
+  if (!sio.isConnected()) return;
+  DynamicJsonDocument doc(256);
+  JsonArray arr = doc.to<JsonArray>();
+  arr.add("buzzer_ping");
+  JsonObject data = arr.createNestedObject();
+  data["nr"]      = BUZZER_NR;
+  data["rssi"]    = WiFi.RSSI();
+  data["laedt"]   = (digitalRead(PIN_CHRG)  == LOW);
+  data["voll"]    = (digitalRead(PIN_STDBY) == LOW);
+  data["version"] = FIRMWARE_VERSION;
+  String payload;
+  serializeJson(doc, payload);
+  sio.sendEVENT(payload);
+}
+
+// ═══════════════════════════════════
+//  OTA-Update (HTTP)
+// ═══════════════════════════════════
+void otaUpdate(String url) {
+  Serial.println("OTA Start: " + url);
+  // Blau pulsieren während Update
+  led(false, false, true);
+  WiFiClient client;
+  httpUpdate.setLedPin(LED_BUILTIN, LOW);
+  t_httpUpdate_return ret = httpUpdate.update(client, url);
+  if (ret != HTTP_UPDATE_OK) {
+    Serial.printf("OTA Fehler: %d\n", ret);
+    status = Status::BEREIT;
+    blinkZeit = millis();
+  }
+  // Bei HTTP_UPDATE_OK startet der ESP automatisch neu
 }
 
 // ═══════════════════════════════════
@@ -255,7 +295,9 @@ void sioEvent(socketIOmessageType_t type, uint8_t* payload, size_t len) {
     case sIOtype_CONNECT:
       status = Status::BEREIT;
       blinkZeit = millis();
+      letzterPing = 0;  // Sofort ersten Ping senden
       Serial.println("Server verbunden – BEREIT");
+      sendHeartbeat();
       break;
 
     case sIOtype_DISCONNECT:
@@ -294,6 +336,24 @@ void sioEvent(socketIOmessageType_t type, uint8_t* payload, size_t len) {
         ichBinErster      = false;
         status            = Status::BEREIT;
         blinkZeit         = millis();
+      }
+
+      if (evt == "test_buzzer") {
+        int zielNr = doc[1]["nr"] | 0;
+        if (zielNr == 0 || zielNr == BUZZER_NR) {
+          for (int i = 0; i < 3; i++) {
+            led(true, true, true); delay(150);
+            led(false, false, false); delay(150);
+          }
+          blinkZeit = millis();
+        }
+      }
+
+      if (evt == "ota_start") {
+        String url = doc[1]["url"] | "";
+        if (url.length() > 0) {
+          otaUpdate(url);
+        }
       }
       break;
     }
@@ -553,11 +613,15 @@ void loop() {
     }
   }
 
-  // ── SocketIO Loop ──
+  // ── SocketIO Loop + Heartbeat ──
   if (status == Status::BEREIT ||
       status == Status::ERSTER  ||
       status == Status::GESPERRT) {
     sio.loop();
+    if (jetzt - letzterPing >= PING_INTERVAL) {
+      letzterPing = jetzt;
+      sendHeartbeat();
+    }
   }
 
   buttonAktualisieren();

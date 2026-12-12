@@ -13,3 +13,6 @@
 
 // Port des Schlagfertig-Servers (nicht ändern)
 #define SERVER_PORT   5000
+
+// Firmware-Version (beim Flash erhöhen: "2.0.0", "2.1.0" …)
+#define FIRMWARE_VERSION  "2.0.0"

@@ -23,8 +23,10 @@ SETUP_DATEI  = os.path.join(BASIS, ".setup_fertig")
 SOUNDS_DIR   = os.path.join(BASIS, "sounds")
 GIFS_DIR     = os.path.join(BASIS, "gifs")
 MEME_KONFIG  = os.path.join(BASIS, "meme_board.json")
+FIRMWARE_DIR = os.path.join(BASIS, "firmware")
 os.makedirs(SOUNDS_DIR, exist_ok=True)
 os.makedirs(GIFS_DIR, exist_ok=True)
+os.makedirs(FIRMWARE_DIR, exist_ok=True)
 
 # Supabase
 SUPABASE_BASE     = "https://drjdushdhzgkfkigocxd.supabase.co"
@@ -205,6 +207,10 @@ spiel_state = {
 
 # Letzter Buzzer-Druck pro Spieler-Nr  { nr: unix_timestamp }
 buzzer_zuletzt = {}
+
+# Verbundene Buzzer-Geräte { nr: {sid, rssi, laedt, voll, version, zuletzt, online} }
+buzzer_geraete = {}
+sid_zu_nr = {}  # SID → Buzzer-Nr (für Disconnect-Tracking)
 
 # ── CLOUD-CONFIG HELPERS ──
 def lese_cloud_config():
@@ -783,6 +789,58 @@ def on_connect():
     if not _popup_aktiv:
         emit('buzzer_popup_ausblenden')
 
+@socketio.on('disconnect')
+def on_disconnect():
+    sid = request.sid
+    nr = sid_zu_nr.pop(sid, None)
+    if nr is not None and buzzer_geraete.get(nr, {}).get('sid') == sid:
+        buzzer_geraete[nr]['online'] = False
+        socketio.emit('admin_buzzer_update', buzzer_geraete[nr])
+
+@socketio.on('buzzer_ping')
+def on_buzzer_ping(data):
+    import time as _time
+    nr = data.get('nr')
+    if nr is None:
+        return
+    sid = request.sid
+    sid_zu_nr[sid] = nr
+    buzzer_geraete[nr] = {
+        'nr':      nr,
+        'sid':     sid,
+        'rssi':    data.get('rssi', 0),
+        'laedt':   data.get('laedt', False),
+        'voll':    data.get('voll', False),
+        'version': data.get('version', '?'),
+        'zuletzt': _time.time(),
+        'online':  True,
+    }
+    socketio.emit('admin_buzzer_update', buzzer_geraete[nr])
+
+@socketio.on('admin_test_buzzer')
+def on_admin_test_buzzer(data):
+    nr = data.get('nr')
+    if nr is not None and nr in buzzer_geraete and buzzer_geraete[nr].get('online'):
+        sid = buzzer_geraete[nr]['sid']
+        socketio.emit('test_buzzer', {'nr': nr}, to=sid)
+
+@socketio.on('admin_ota_start')
+def on_admin_ota_start(data):
+    nr = data.get('nr')  # None = alle
+    try:
+        server_ip = socket.gethostbyname(socket.gethostname())
+    except Exception:
+        server_ip = '127.0.0.1'
+    url = f'http://{server_ip}:5000/api/firmware/latest.bin'
+    if nr is not None:
+        info = buzzer_geraete.get(nr)
+        if info and info.get('online') and info.get('sid'):
+            socketio.emit('ota_start', {'url': url}, to=info['sid'])
+    else:
+        for info in buzzer_geraete.values():
+            if info.get('online') and info.get('sid'):
+                socketio.emit('ota_start', {'url': url}, to=info['sid'])
+
 @socketio.on('mod_starten')
 def on_mod_starten(data):
     spiel_state['modus'] = 'spiel'
@@ -1345,6 +1403,52 @@ def system_logs_upload():
         if "bucket" in body.lower() or "not found" in body.lower():
             return jsonify({"error": "Supabase-Bucket 'logs' fehlt. Bitte im Supabase-Dashboard anlegen (öffentlich, anon-Insert erlaubt)."}), 503
         return jsonify({"error": str(e)}), 502
+
+@app.route("/admin")
+def admin_page():
+    return send_from_directory(os.path.join(BASIS, "static"), "admin.html")
+
+@app.route("/api/buzzer/geraete")
+def buzzer_geraete_liste():
+    import time as _time
+    now = _time.time()
+    result = {}
+    for nr, info in buzzer_geraete.items():
+        result[str(nr)] = {**info, 'sekunden_seit_ping': round(now - info.get('zuletzt', now), 1)}
+    return jsonify(result)
+
+@app.route("/api/firmware/upload", methods=["POST"])
+def firmware_upload():
+    if "firmware" not in request.files:
+        return jsonify({"error": "Keine Datei"}), 400
+    f = request.files["firmware"]
+    if not f.filename.endswith(".bin"):
+        return jsonify({"error": "Nur .bin-Dateien erlaubt"}), 400
+    pfad = os.path.join(FIRMWARE_DIR, "latest.bin")
+    f.save(pfad)
+    return jsonify({"status": "ok", "groesse": os.path.getsize(pfad)})
+
+@app.route("/api/firmware/latest.bin")
+def firmware_download():
+    pfad = os.path.join(FIRMWARE_DIR, "latest.bin")
+    if not os.path.exists(pfad):
+        return jsonify({"error": "Keine Firmware vorhanden"}), 404
+    from flask import send_file
+    return send_file(pfad, as_attachment=True, download_name="latest.bin",
+                     mimetype="application/octet-stream")
+
+@app.route("/api/firmware/status")
+def firmware_status():
+    pfad = os.path.join(FIRMWARE_DIR, "latest.bin")
+    if os.path.exists(pfad):
+        import datetime
+        mtime = os.path.getmtime(pfad)
+        return jsonify({
+            "vorhanden": True,
+            "groesse": os.path.getsize(pfad),
+            "datum": datetime.datetime.fromtimestamp(mtime).strftime("%d.%m.%Y %H:%M"),
+        })
+    return jsonify({"vorhanden": False})
 
 @app.route("/einstellungen")
 def einstellungen_page():
