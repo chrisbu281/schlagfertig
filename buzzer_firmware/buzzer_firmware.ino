@@ -591,7 +591,6 @@ void loop() {
       status        = Status::MDNS;
       mdnsStartZeit = jetzt;
       blinkZeit     = jetzt;
-      MDNS.begin("buzzer");  // eigene mDNS-Ankündigung (optional)
     } else if (jetzt - wlanStartZeit >= WLAN_TIMEOUT) {
       // Timeout → Zugangsdaten löschen und neu starten (AP-Modus)
       Serial.println("WLAN-Timeout – Zugangsdaten löschen, Neustart");
@@ -603,7 +602,7 @@ void loop() {
     }
   }
 
-  // ── Server per mDNS suchen ──
+  // ── Server verbinden (mDNS oder direkte IP) ──
   static bool sioBegun = false;
   if (status == Status::MDNS) {
     if (WiFi.status() != WL_CONNECTED) {
@@ -612,38 +611,44 @@ void loop() {
       blinkZeit     = jetzt;
       sioBegun      = false;
     } else if (!sioBegun) {
+      bool ipGefunden = false;
+      #ifdef SERVER_IP
+      // Direkte IP aus config.h – kein mDNS nötig
+      serverIP   = SERVER_IP;
+      ipGefunden = true;
+      Serial.print("Server IP (config.h): ");
+      Serial.println(serverIP);
+      #else
+      // mDNS-Suche
       IPAddress addr = MDNS.queryHost(MDNS_HOST, 2000);
       if (addr != IPAddress(0, 0, 0, 0)) {
-        serverIP = addr.toString();
+        serverIP   = addr.toString();
+        ipGefunden = true;
         Serial.print("Server gefunden (mDNS): ");
         Serial.println(serverIP);
-        sio.onEvent(sioEvent);
-        sio.begin(serverIP.c_str(), SERVER_PORT, "/socket.io/?EIO=4");
-        sioBegun = true;
       } else if (jetzt - mdnsStartZeit >= MDNS_TIMEOUT) {
-        // mDNS hat nichts gefunden → Fallback auf SERVER_IP aus config.h
-        #ifdef SERVER_IP
-        serverIP = SERVER_IP;
-        Serial.print("mDNS Timeout – Fallback IP: ");
-        Serial.println(serverIP);
+        Serial.println("mDNS Timeout – SERVER_IP in config.h eintragen!");
+        mdnsStartZeit = jetzt;
+      }
+      #endif
+      if (ipGefunden) {
         sio.onEvent(sioEvent);
         sio.begin(serverIP.c_str(), SERVER_PORT, "/socket.io/?EIO=4");
         sioBegun = true;
-        #else
-        Serial.println("mDNS Timeout – kein SERVER_IP Fallback, Neuversuch...");
-        mdnsStartZeit = jetzt;
-        #endif
       }
     }
-    // sio.loop() muss auch im MDNS-Status laufen damit Verbindung aufgebaut wird
-    if (sioBegun) sio.loop();
   }
 
-  // ── SocketIO Loop + Heartbeat ──
-  if (status == Status::BEREIT ||
-      status == Status::ERSTER  ||
-      status == Status::GESPERRT) {
+  // ── SocketIO Loop (einmal pro Iteration) ──
+  if (sioBegun) {
     sio.loop();
+  }
+
+  // ── Heartbeat ──
+  if (sioBegun &&
+      (status == Status::BEREIT ||
+       status == Status::ERSTER  ||
+       status == Status::GESPERRT)) {
     if (jetzt - letzterPing >= PING_INTERVAL) {
       letzterPing = jetzt;
       sendHeartbeat();
