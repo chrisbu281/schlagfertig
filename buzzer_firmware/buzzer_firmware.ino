@@ -604,23 +604,39 @@ void loop() {
   }
 
   // ── Server per mDNS suchen ──
+  static bool sioBegun = false;
   if (status == Status::MDNS) {
     if (WiFi.status() != WL_CONNECTED) {
       status        = Status::WLAN;
       wlanStartZeit = jetzt;
       blinkZeit     = jetzt;
-    } else {
+      sioBegun      = false;
+    } else if (!sioBegun) {
       IPAddress addr = MDNS.queryHost(MDNS_HOST, 2000);
       if (addr != IPAddress(0, 0, 0, 0)) {
         serverIP = addr.toString();
-        Serial.print("Server gefunden: ");
+        Serial.print("Server gefunden (mDNS): ");
         Serial.println(serverIP);
-        sio.begin(serverIP.c_str(), SERVER_PORT, "/socket.io/?EIO=4");
         sio.onEvent(sioEvent);
-        // Status wechselt auf BEREIT sobald sIOtype_CONNECT kommt
+        sio.begin(serverIP.c_str(), SERVER_PORT, "/socket.io/?EIO=4");
+        sioBegun = true;
+      } else if (jetzt - mdnsStartZeit >= MDNS_TIMEOUT) {
+        // mDNS hat nichts gefunden → Fallback auf SERVER_IP aus config.h
+        #ifdef SERVER_IP
+        serverIP = SERVER_IP;
+        Serial.print("mDNS Timeout – Fallback IP: ");
+        Serial.println(serverIP);
+        sio.onEvent(sioEvent);
+        sio.begin(serverIP.c_str(), SERVER_PORT, "/socket.io/?EIO=4");
+        sioBegun = true;
+        #else
+        Serial.println("mDNS Timeout – kein SERVER_IP Fallback, Neuversuch...");
+        mdnsStartZeit = jetzt;
+        #endif
       }
-      // Bei Timeout nach WLAN_TIMEOUT ms immer noch versuchen (kein Abbruch)
     }
+    // sio.loop() muss auch im MDNS-Status laufen damit Verbindung aufgebaut wird
+    if (sioBegun) sio.loop();
   }
 
   // ── SocketIO Loop + Heartbeat ──
