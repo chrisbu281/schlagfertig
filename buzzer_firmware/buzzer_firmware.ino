@@ -187,7 +187,8 @@ void otaUpdate(String url) {
 void schlafen() {
   led(false, false, false);
   delay(100);
-  esp_sleep_enable_gpio_wakeup(1ULL << PIN_BTN, ESP_GPIO_WAKEUP_GPIO_LOW);
+  gpio_wakeup_enable((gpio_num_t)PIN_BTN, GPIO_INTR_LOW_LEVEL);
+  esp_sleep_enable_gpio_wakeup();
   esp_deep_sleep_start();
 }
 
