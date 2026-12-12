@@ -187,6 +187,9 @@ void otaUpdate(String url) {
 void schlafen() {
   led(false, false, false);
   delay(100);
+  // Button muss losgelassen sein, sonst sofortiges Aufwachen (LOW-Level wakeup)
+  while (digitalRead(PIN_BTN) == LOW) { delay(10); }
+  delay(100);
   gpio_wakeup_enable((gpio_num_t)PIN_BTN, GPIO_INTR_LOW_LEVEL);
   esp_sleep_enable_gpio_wakeup();
   esp_deep_sleep_start();
@@ -465,20 +468,22 @@ void buttonAktualisieren() {
     holdAusgeloest = false;
 
   } else if (!jetzStabil && btnGedrückt) {
+    // Button losgelassen
+    unsigned long gehalten = jetzt - btnPressZeit;
     btnGedrückt = false;
+    // Kurzer Druck (< 800 ms): Deep Sleep
+    if (!holdAusgeloest && gehalten < 800UL && status != Status::AP_SETUP) {
+      status = Status::SCHLAFEN;
+      schlafen();
+    }
 
   } else if (jetzStabil && btnGedrückt && !holdAusgeloest) {
     unsigned long gehalten = jetzt - btnPressZeit;
 
     if (gehalten >= RESET_HOLD_MS) {
-      // 10 s: WLAN-Daten löschen
+      // 10 s halten: WLAN-Daten löschen
       holdAusgeloest = true;
       resetWifi();
-    } else if (gehalten >= SLEEP_HOLD_MS && status != Status::AP_SETUP) {
-      // 3 s: Deep Sleep (nicht im Setup-Modus)
-      holdAusgeloest = true;
-      status = Status::SCHLAFEN;
-      schlafen();
     }
   }
 
