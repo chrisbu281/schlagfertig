@@ -785,6 +785,7 @@ def _punkte_zu_nr(punkte_roh):
 # ── WEBSOCKET EVENTS ──
 @socketio.on('connect')
 def on_connect():
+    print(f"[SIO] Client verbunden: {request.sid}")
     emit('state_update', spiel_state)
     if not _popup_aktiv:
         emit('buzzer_popup_ausblenden')
@@ -792,6 +793,7 @@ def on_connect():
 @socketio.on('disconnect')
 def on_disconnect():
     sid = request.sid
+    print(f"[SIO] Client getrennt: {sid}")
     nr = sid_zu_nr.pop(sid, None)
     if nr is not None and buzzer_geraete.get(nr, {}).get('sid') == sid:
         buzzer_geraete[nr]['online'] = False
