@@ -483,14 +483,8 @@ void buttonAktualisieren() {
     holdAusgeloest = false;
 
   } else if (!jetzStabil && btnGedrückt) {
-    // Button losgelassen
-    unsigned long gehalten = jetzt - btnPressZeit;
+    // Button losgelassen – kein Kurz-Druck-Sleep mehr (verhindert versehentliches Schlafen)
     btnGedrückt = false;
-    // Kurzer Druck (< 800 ms): Deep Sleep
-    if (!holdAusgeloest && gehalten < 800UL && status != Status::AP_SETUP) {
-      status = Status::SCHLAFEN;
-      schlafen();
-    }
 
   } else if (jetzStabil && btnGedrückt && !holdAusgeloest) {
     unsigned long gehalten = jetzt - btnPressZeit;
@@ -499,6 +493,11 @@ void buttonAktualisieren() {
       // 10 s halten: WLAN-Daten löschen
       holdAusgeloest = true;
       resetWifi();
+    } else if (gehalten >= SLEEP_HOLD_MS && status != Status::AP_SETUP) {
+      // 3 s halten: Deep Sleep (wie Power-Button)
+      holdAusgeloest = true;
+      status = Status::SCHLAFEN;
+      schlafen();
     }
   }
 
