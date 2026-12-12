@@ -2,16 +2,17 @@
  * Schlagfertig Quiz – ESP32-C6 Buzzer Firmware
  *
  * Verdrahtung (Common Anode RGB-Taster, LOW = LED an):
- *   GPIO 6 → Taster ①ON  (COM = GND an ②)
- *   GPIO 7 → LED Rot−    (150–330Ω)
- *   GPIO 8 → LED Grün−   (150–330Ω)
- *   GPIO 9 → LED Blau−   (150–330Ω)
- *   GPIO 4 → CHRG  (TC4056A, Active-Low, ext. 10kΩ Pull-Up)
- *   GPIO 5 → STDBY (TC4056A, Active-Low, ext. 10kΩ Pull-Up)
+ *   GPIO  6 → RGB-Taster ①ON  (COM = GND an ②)  → Ein/Aus / Deep Sleep
+ *   GPIO  7 → LED Rot−    (150–330Ω)
+ *   GPIO  8 → LED Grün−   (150–330Ω)
+ *   GPIO  9 → LED Blau−   (150–330Ω)
+ *   GPIO 10 → Großer roter Buzzer-Knopf (Pin 1; Pin 2 → GND)
+ *   GPIO  4 → CHRG  (TC4056A, Active-Low, ext. 10kΩ Pull-Up)
+ *   GPIO  5 → STDBY (TC4056A, Active-Low, ext. 10kΩ Pull-Up)
  *
- * Kurz drücken → Buzz senden
- * 3s halten   → Deep Sleep (~15µA)
- * Drücken     → Aufwachen
+ * RGB-Taster kurz drücken → Deep Sleep aufwecken
+ * RGB-Taster 3s halten    → Deep Sleep (~15µA)
+ * Buzzer-Knopf drücken    → Buzz senden (wenn Buzzer frei)
  *
  * Benötigte Bibliotheken (Arduino IDE → Bibliotheken verwalten):
  *   - "WebSockets" von Markus Sattler  (enthält SocketIOclient)
@@ -27,7 +28,8 @@
 // ═══════════════════════════════════
 //  Pins
 // ═══════════════════════════════════
-#define PIN_BTN    6
+#define PIN_BTN    6   // RGB-Taster: Ein/Aus / Deep Sleep
+#define PIN_BUZZ  10   // Großer roter Buzzer-Knopf: Spielsignal
 #define PIN_R      7
 #define PIN_G      8
 #define PIN_B      9
@@ -248,43 +250,32 @@ void ledAktualisieren() {
 }
 
 // ═══════════════════════════════════
-//  Button-Verarbeitung mit Entprellung
+//  RGB-Taster: Sleep / Wake (GPIO6)
 // ═══════════════════════════════════
 void buttonAktualisieren() {
   unsigned long jetzt = millis();
 
-  // Rohwert lesen (INPUT_PULLUP: LOW = gedrückt)
   bool rohGedrückt = (digitalRead(PIN_BTN) == LOW);
 
-  // Änderung erkannt → Timer starten
   if (rohGedrückt != btnRohVorig) {
     btnAenderung = jetzt;
     btnRohVorig  = rohGedrückt;
   }
 
-  // Stabiler Zustand nach DEBOUNCE_MS
   if (jetzt - btnAenderung < DEBOUNCE_MS) return;
 
   bool jetzStabil = rohGedrückt;
 
   if (jetzStabil && !btnGedrücktVar) {
-    // Flanke: Drücken
     btnGedrücktVar = true;
     btnPressZeit   = jetzt;
     holdAusgeloest = false;
 
   } else if (!jetzStabil && btnGedrücktVar) {
-    // Flanke: Loslassen
     btnGedrücktVar = false;
-    if (!holdAusgeloest) {
-      // Kurzer Druck → nur wenn Buzzer frei
-      if (status == Status::BEREIT) {
-        buzzSenden();
-      }
-    }
 
   } else if (jetzStabil && btnGedrücktVar && !holdAusgeloest) {
-    // Lang gehalten?
+    // 3s halten → Deep Sleep
     if (jetzt - btnPressZeit >= SLEEP_HOLD_MS) {
       holdAusgeloest = true;
       status = Status::SCHLAFEN;
@@ -296,6 +287,38 @@ void buttonAktualisieren() {
 }
 
 // ═══════════════════════════════════
+//  Buzzer-Knopf: Spielsignal (GPIO10)
+// ═══════════════════════════════════
+static bool          buzzRohVorig   = true;
+static bool          buzzGedrückt   = false;
+static unsigned long buzzAenderung  = 0;
+
+void buzzerKnopfAktualisieren() {
+  unsigned long jetzt = millis();
+
+  bool rohGedrückt = (digitalRead(PIN_BUZZ) == LOW);
+
+  if (rohGedrückt != buzzRohVorig) {
+    buzzAenderung = jetzt;
+    buzzRohVorig  = rohGedrückt;
+  }
+
+  if (jetzt - buzzAenderung < DEBOUNCE_MS) return;
+
+  bool jetzStabil = rohGedrückt;
+
+  if (jetzStabil && !buzzGedrückt) {
+    // Flanke: Drücken → Buzz senden (nur wenn Buzzer frei)
+    buzzGedrückt = true;
+    if (status == Status::BEREIT) {
+      buzzSenden();
+    }
+  } else if (!jetzStabil && buzzGedrückt) {
+    buzzGedrückt = false;
+  }
+}
+
+// ═══════════════════════════════════
 //  Setup
 // ═══════════════════════════════════
 void setup() {
@@ -303,6 +326,7 @@ void setup() {
 
   // Pins konfigurieren
   pinMode(PIN_BTN,   INPUT_PULLUP);
+  pinMode(PIN_BUZZ,  INPUT_PULLUP);
   pinMode(PIN_R,     OUTPUT);
   pinMode(PIN_G,     OUTPUT);
   pinMode(PIN_B,     OUTPUT);
@@ -355,5 +379,6 @@ void loop() {
   }
 
   buttonAktualisieren();
+  buzzerKnopfAktualisieren();
   ledAktualisieren();
 }
