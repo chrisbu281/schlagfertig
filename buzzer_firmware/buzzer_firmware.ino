@@ -133,10 +133,10 @@ void led(bool r, bool g, bool b) {
 // ═══════════════════════════════════
 void buzzSenden() {
   if (!sio.isConnected()) return;
-  DynamicJsonDocument doc(128);
+  JsonDocument doc;
   JsonArray arr = doc.to<JsonArray>();
   arr.add("buzzer_gedrueckt");
-  JsonObject data = arr.createNestedObject();
+  JsonObject data = arr.add<JsonObject>();
   data["nr"] = BUZZER_NR;
   data["ms"] = millis();
   String payload;
@@ -149,10 +149,10 @@ void buzzSenden() {
 // ═══════════════════════════════════
 void sendHeartbeat() {
   if (!sio.isConnected()) return;
-  DynamicJsonDocument doc(256);
+  JsonDocument doc;
   JsonArray arr = doc.to<JsonArray>();
   arr.add("buzzer_ping");
-  JsonObject data = arr.createNestedObject();
+  JsonObject data = arr.add<JsonObject>();
   data["nr"]      = BUZZER_NR;
   data["rssi"]    = WiFi.RSSI();
   data["laedt"]   = (digitalRead(PIN_CHRG)  == LOW);
@@ -187,7 +187,7 @@ void otaUpdate(String url) {
 void schlafen() {
   led(false, false, false);
   delay(100);
-  esp_deep_sleep_enable_gpio_wakeup(1ULL << PIN_BTN, ESP_GPIO_WAKEUP_GPIO_LOW);
+  esp_sleep_enable_gpio_wakeup(1ULL << PIN_BTN, ESP_GPIO_WAKEUP_GPIO_LOW);
   esp_deep_sleep_start();
 }
 
@@ -308,7 +308,7 @@ void sioEvent(socketIOmessageType_t type, uint8_t* payload, size_t len) {
       break;
 
     case sIOtype_EVENT: {
-      DynamicJsonDocument doc(512);
+      JsonDocument doc;
       if (deserializeJson(doc, payload, len) != DeserializationError::Ok) break;
       String evt = doc[0] | "";
 
