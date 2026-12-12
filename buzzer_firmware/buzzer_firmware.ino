@@ -485,20 +485,24 @@ void buttonAktualisieren() {
     btnGedrückt    = true;
     btnPressZeit   = jetzt;
     holdAusgeloest = false;
+    Serial.printf("[BTN] Gedrückt, millis=%lu\n", jetzt);
 
   } else if (!jetzStabil && btnGedrückt) {
-    // Button losgelassen – kein Kurz-Druck-Sleep mehr (verhindert versehentliches Schlafen)
+    unsigned long gehalten = jetzt - btnPressZeit;
     btnGedrückt = false;
+    Serial.printf("[BTN] Losgelassen nach %lu ms\n", gehalten);
 
   } else if (jetzStabil && btnGedrückt && !holdAusgeloest) {
     unsigned long gehalten = jetzt - btnPressZeit;
+    if (gehalten % 500 < 20) {
+      Serial.printf("[BTN] Hält seit %lu ms, Status=%d\n", gehalten, (int)status);
+    }
 
     if (gehalten >= RESET_HOLD_MS) {
-      // 10 s halten: WLAN-Daten löschen
       holdAusgeloest = true;
       resetWifi();
     } else if (gehalten >= SLEEP_HOLD_MS && status != Status::AP_SETUP) {
-      // 3 s halten: Deep Sleep (wie Power-Button)
+      Serial.printf("[BTN] 3s Hold → schlafen\n");
       holdAusgeloest = true;
       status = Status::SCHLAFEN;
       schlafen();
@@ -545,12 +549,13 @@ void setup() {
   // Nach Deep-Sleep via GPIO aufgewacht: warten bis Button losgelassen ist,
   // damit der Aufwach-Druck nicht als neuer Kurz-Druck (→ Schlafen) gilt.
   if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO) {
-    // GPIO-Hold freigeben, damit pinMode() wieder normal funktioniert
     gpio_hold_dis((gpio_num_t)PIN_BTN);
     delay(200);
     pinMode(PIN_BTN, INPUT_PULLUP);
-    // Warten bis der Aufwach-Druck losgelassen ist
-    while (digitalRead(PIN_BTN) == LOW) { delay(10); }
+    Serial.printf("[WAKE] GPIO-Wakeup, warte auf Button-Release...\n");
+    int warteMs = 0;
+    while (digitalRead(PIN_BTN) == LOW) { delay(10); warteMs += 10; }
+    Serial.printf("[WAKE] Button losgelassen nach %d ms\n", warteMs);
     delay(300);
   }
 
