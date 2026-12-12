@@ -18,16 +18,15 @@
  *   GPIO  5 → STDBY (TC4056A, Active-Low, 10kΩ Pull-Up)
  *
  * Benötigte Bibliotheken (Arduino IDE → Bibliotheken verwalten):
- *   - "WebSockets" von Markus Sattler  (enthält SocketIOclient)
+ *   - "WebSockets" von Markus Sattler  (enthält WebSocketsClient)
  *   - "ArduinoJson" von Benoit Blanchon
  */
 
 #include <WiFi.h>
 #include <WebServer.h>
 #include <DNSServer.h>
-#include <ESPmDNS.h>
 #include <Preferences.h>
-#include <SocketIOclient.h>
+#include <WebSocketsClient.h>
 #include <ArduinoJson.h>
 #include <HTTPUpdate.h>
 #include "esp_sleep.h"
@@ -82,13 +81,14 @@ enum class Status {
 // ═══════════════════════════════════
 //  Globale Objekte
 // ═══════════════════════════════════
-Preferences    prefs;
-WebServer      webServer(80);
-DNSServer      dnsServer;
-SocketIOclient sio;
+Preferences      prefs;
+WebServer        webServer(80);
+DNSServer        dnsServer;
+WebSocketsClient ws;
 
-Status status   = Status::BOOT;
-String serverIP = "";
+Status status      = Status::BOOT;
+String serverIP    = "";
+bool   wsConnected = false;
 
 bool warteschlangeLeer = true;
 bool ichBinErster      = false;
@@ -131,36 +131,34 @@ void led(bool r, bool g, bool b) {
 // ═══════════════════════════════════
 //  Buzz an Server senden
 // ═══════════════════════════════════
+void sendSioEvent(const char* event, JsonDocument& dataDoc) {
+  String dataStr;
+  serializeJson(dataDoc, dataStr);
+  ws.sendTXT(String("42[\"") + event + "\"," + dataStr + "]");
+}
+
 void buzzSenden() {
-  if (!sio.isConnected()) return;
+  if (!wsConnected) return;
   JsonDocument doc;
-  JsonArray arr = doc.to<JsonArray>();
-  arr.add("buzzer_gedrueckt");
-  JsonObject data = arr.add<JsonObject>();
+  JsonObject data = doc.to<JsonObject>();
   data["nr"] = BUZZER_NR;
   data["ms"] = millis();
-  String payload;
-  serializeJson(doc, payload);
-  sio.sendEVENT(payload);
+  sendSioEvent("buzzer_gedrueckt", doc);
 }
 
 // ═══════════════════════════════════
 //  Heartbeat an Server senden
 // ═══════════════════════════════════
 void sendHeartbeat() {
-  if (!sio.isConnected()) return;
+  if (!wsConnected) return;
   JsonDocument doc;
-  JsonArray arr = doc.to<JsonArray>();
-  arr.add("buzzer_ping");
-  JsonObject data = arr.add<JsonObject>();
+  JsonObject data = doc.to<JsonObject>();
   data["nr"]      = BUZZER_NR;
   data["rssi"]    = WiFi.RSSI();
   data["laedt"]   = (digitalRead(PIN_CHRG)  == LOW);
   data["voll"]    = (digitalRead(PIN_STDBY) == LOW);
   data["version"] = FIRMWARE_VERSION;
-  String payload;
-  serializeJson(doc, payload);
-  sio.sendEVENT(payload);
+  sendSioEvent("buzzer_ping", doc);
 }
 
 // ═══════════════════════════════════
@@ -291,72 +289,89 @@ void startAP() {
 }
 
 // ═══════════════════════════════════
-//  SocketIO Callback
+//  WebSocket Callback (Socket.IO manuell)
 // ═══════════════════════════════════
-void sioEvent(socketIOmessageType_t type, uint8_t* payload, size_t len) {
+void wsEvent(WStype_t type, uint8_t* payload, size_t len) {
   switch (type) {
 
-    case sIOtype_CONNECT:
-      status = Status::BEREIT;
-      blinkZeit = millis();
-      letzterPing = 0;  // Sofort ersten Ping senden
-      Serial.println("Server verbunden – BEREIT");
-      sendHeartbeat();
+    case WStype_CONNECTED:
+      // Socket.IO CONNECT zum Default-Namespace senden
+      ws.sendTXT("40");
+      Serial.println("WebSocket verbunden, sende Socket.IO CONNECT...");
       break;
 
-    case sIOtype_DISCONNECT:
-      // Blau langsam blinken = Server-Suche
-      status = Status::MDNS;
-      blinkZeit = millis();
+    case WStype_DISCONNECTED:
+      wsConnected = false;
+      status        = Status::MDNS;
+      blinkZeit     = millis();
       mdnsStartZeit = millis();
+      Serial.println("WebSocket getrennt");
       break;
 
-    case sIOtype_EVENT: {
-      JsonDocument doc;
-      if (deserializeJson(doc, payload, len) != DeserializationError::Ok) break;
-      String evt = doc[0] | "";
+    case WStype_TEXT: {
+      String msg = String((char*)payload);
 
-      if (evt == "state_update") {
-        JsonArray wq = doc[1]["warteschlange"].as<JsonArray>();
-        warteschlangeLeer = (wq.size() == 0);
-        ichBinErster = (!warteschlangeLeer &&
-                        wq[0]["nr"].as<int>() == BUZZER_NR);
-        if (warteschlangeLeer) {
-          status = Status::BEREIT;
-        } else if (ichBinErster) {
-          if (status != Status::ERSTER) {
-            status = Status::ERSTER;
-            ersterZaehler = 0;
-            blinkPhase    = true;
-            blinkZeit     = millis();
+      // Engine.IO Ping → Pong
+      if (msg == "2") { ws.sendTXT("3"); return; }
+
+      // Socket.IO CONNECT bestätigt → BEREIT
+      if (msg.startsWith("40")) {
+        wsConnected = true;
+        status      = Status::BEREIT;
+        blinkZeit   = millis();
+        letzterPing = 0;
+        Serial.println("Socket.IO verbunden – BEREIT");
+        sendHeartbeat();
+        return;
+      }
+
+      // Socket.IO EVENT
+      if (msg.startsWith("42")) {
+        String json = msg.substring(2);
+        JsonDocument doc;
+        if (deserializeJson(doc, json) != DeserializationError::Ok) return;
+        String evt = doc[0] | "";
+
+        if (evt == "state_update") {
+          JsonArray wq = doc[1]["warteschlange"].as<JsonArray>();
+          warteschlangeLeer = (wq.size() == 0);
+          ichBinErster = (!warteschlangeLeer &&
+                          wq[0]["nr"].as<int>() == BUZZER_NR);
+          if (warteschlangeLeer) {
+            status = Status::BEREIT;
+          } else if (ichBinErster) {
+            if (status != Status::ERSTER) {
+              status        = Status::ERSTER;
+              ersterZaehler = 0;
+              blinkPhase    = true;
+              blinkZeit     = millis();
+            }
+          } else {
+            status = Status::GESPERRT;
           }
-        } else {
-          status = Status::GESPERRT;
         }
-      }
 
-      if (evt == "buzzer_freigeben" || evt == "buzzer_status_reset") {
-        warteschlangeLeer = true;
-        ichBinErster      = false;
-        status            = Status::BEREIT;
-        blinkZeit         = millis();
-      }
+        if (evt == "buzzer_freigeben" || evt == "buzzer_status_reset") {
+          warteschlangeLeer = true;
+          ichBinErster      = false;
+          status            = Status::BEREIT;
+          blinkZeit         = millis();
+        }
 
-      if (evt == "test_buzzer") {
-        int zielNr = doc[1]["nr"] | 0;
-        if (zielNr == 0 || zielNr == BUZZER_NR) {
-          for (int i = 0; i < 3; i++) {
-            led(true, true, true); delay(150);
-            led(false, false, false); delay(150);
+        if (evt == "test_buzzer") {
+          int zielNr = doc[1]["nr"] | 0;
+          if (zielNr == 0 || zielNr == BUZZER_NR) {
+            for (int i = 0; i < 3; i++) {
+              led(true, true, true); delay(150);
+              led(false, false, false); delay(150);
+            }
+            blinkZeit = millis();
           }
-          blinkZeit = millis();
         }
-      }
 
-      if (evt == "ota_start") {
-        String url = doc[1]["url"] | "";
-        if (url.length() > 0) {
-          otaUpdate(url);
+        if (evt == "ota_start") {
+          String url = doc[1]["url"] | "";
+          if (url.length() > 0) otaUpdate(url);
         }
       }
       break;
@@ -602,50 +617,42 @@ void loop() {
     }
   }
 
-  // ── Server verbinden (mDNS oder direkte IP) ──
-  static bool sioBegun = false;
+  // ── Server verbinden (direkte IP oder mDNS-Fallback) ──
+  static bool wsBegun = false;
   if (status == Status::MDNS) {
     if (WiFi.status() != WL_CONNECTED) {
       status        = Status::WLAN;
       wlanStartZeit = jetzt;
       blinkZeit     = jetzt;
-      sioBegun      = false;
-    } else if (!sioBegun) {
-      bool ipGefunden = false;
+      wsBegun       = false;
+      wsConnected   = false;
+    } else if (!wsBegun) {
       #ifdef SERVER_IP
-      // Direkte IP aus config.h – kein mDNS nötig
-      serverIP   = SERVER_IP;
-      ipGefunden = true;
+      serverIP = SERVER_IP;
       Serial.print("Server IP (config.h): ");
       Serial.println(serverIP);
       #else
-      // mDNS-Suche
-      IPAddress addr = MDNS.queryHost(MDNS_HOST, 2000);
-      if (addr != IPAddress(0, 0, 0, 0)) {
-        serverIP   = addr.toString();
-        ipGefunden = true;
-        Serial.print("Server gefunden (mDNS): ");
-        Serial.println(serverIP);
-      } else if (jetzt - mdnsStartZeit >= MDNS_TIMEOUT) {
-        Serial.println("mDNS Timeout – SERVER_IP in config.h eintragen!");
-        mdnsStartZeit = jetzt;
-      }
+      // Fallback: feste IP muss in config.h eingetragen sein
+      Serial.println("Fehler: SERVER_IP nicht definiert!");
       #endif
-      if (ipGefunden) {
-        sio.onEvent(sioEvent);
-        sio.begin(serverIP.c_str(), SERVER_PORT, "/socket.io/?EIO=4");
-        sioBegun = true;
+      if (serverIP.length() > 0) {
+        ws.onEvent(wsEvent);
+        ws.begin(serverIP.c_str(), SERVER_PORT,
+                 "/socket.io/?EIO=4&transport=websocket");
+        ws.setReconnectInterval(5000);
+        wsBegun = true;
+        Serial.println("WebSocket begin()...");
       }
     }
   }
 
-  // ── SocketIO Loop (einmal pro Iteration) ──
-  if (sioBegun) {
-    sio.loop();
+  // ── WebSocket Loop (einmal pro Iteration) ──
+  if (wsBegun) {
+    ws.loop();
   }
 
   // ── Heartbeat ──
-  if (sioBegun &&
+  if (wsConnected &&
       (status == Status::BEREIT ||
        status == Status::ERSTER  ||
        status == Status::GESPERRT)) {
