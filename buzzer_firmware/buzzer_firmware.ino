@@ -523,6 +523,8 @@ void buzzerKnopfAktualisieren() {
 
   if (jetzStabil && !buzzGedrückt) {
     buzzGedrückt = true;
+    Serial.printf("Buzzer gedrückt! Status=%d wsConn=%d\n",
+                  (int)status, (int)wsConnected);
     if (status == Status::BEREIT) {
       buzzSenden();
     }
