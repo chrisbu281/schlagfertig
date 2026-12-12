@@ -1009,6 +1009,7 @@ def _cancel_popup_timer():
 @socketio.on('buzzer_gedrueckt')
 def on_buzzer(data):
     import time as _time
+    print(f"[BUZZER] buzzer_gedrueckt empfangen: {data}")
     nr = data.get('nr')
     eintrag = {'nr': nr, 'ms': data.get('ms')}
     neu = not any(e['nr'] == eintrag['nr'] for e in spiel_state['warteschlange'])
