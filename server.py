@@ -2,7 +2,7 @@
 from flask import Flask, request, jsonify, send_from_directory, redirect, Response
 from flask_socketio import SocketIO, emit
 from werkzeug.utils import secure_filename
-import json, os, csv, io, subprocess, urllib.request, urllib.parse, sys, threading, signal
+import json, os, csv, io, subprocess, urllib.request, urllib.parse, sys, threading, signal, socket
 try:
     import requests as _requests
 except ImportError:
@@ -23,8 +23,10 @@ SETUP_DATEI  = os.path.join(BASIS, ".setup_fertig")
 SOUNDS_DIR   = os.path.join(BASIS, "sounds")
 GIFS_DIR     = os.path.join(BASIS, "gifs")
 MEME_KONFIG  = os.path.join(BASIS, "meme_board.json")
+FIRMWARE_DIR = os.path.join(BASIS, "firmware")
 os.makedirs(SOUNDS_DIR, exist_ok=True)
 os.makedirs(GIFS_DIR, exist_ok=True)
+os.makedirs(FIRMWARE_DIR, exist_ok=True)
 
 # Supabase
 SUPABASE_BASE     = "https://drjdushdhzgkfkigocxd.supabase.co"
@@ -205,6 +207,10 @@ spiel_state = {
 
 # Letzter Buzzer-Druck pro Spieler-Nr  { nr: unix_timestamp }
 buzzer_zuletzt = {}
+
+# Verbundene Buzzer-Geräte { nr: {sid, rssi, laedt, voll, version, zuletzt, online} }
+buzzer_geraete = {}
+sid_zu_nr = {}  # SID → Buzzer-Nr (für Disconnect-Tracking)
 
 # ── CLOUD-CONFIG HELPERS ──
 def lese_cloud_config():
@@ -779,9 +785,63 @@ def _punkte_zu_nr(punkte_roh):
 # ── WEBSOCKET EVENTS ──
 @socketio.on('connect')
 def on_connect():
+    print(f"[SIO] Client verbunden: {request.sid}")
     emit('state_update', spiel_state)
     if not _popup_aktiv:
         emit('buzzer_popup_ausblenden')
+
+@socketio.on('disconnect')
+def on_disconnect():
+    sid = request.sid
+    print(f"[SIO] Client getrennt: {sid}")
+    nr = sid_zu_nr.pop(sid, None)
+    if nr is not None and buzzer_geraete.get(nr, {}).get('sid') == sid:
+        buzzer_geraete[nr]['online'] = False
+        socketio.emit('admin_buzzer_update', buzzer_geraete[nr])
+
+@socketio.on('buzzer_ping')
+def on_buzzer_ping(data):
+    import time as _time
+    nr = data.get('nr')
+    if nr is None:
+        return
+    sid = request.sid
+    sid_zu_nr[sid] = nr
+    buzzer_geraete[nr] = {
+        'nr':      nr,
+        'sid':     sid,
+        'rssi':    data.get('rssi', 0),
+        'laedt':   data.get('laedt', False),
+        'voll':    data.get('voll', False),
+        'version': data.get('version', '?'),
+        'zuletzt': _time.time(),
+        'online':  True,
+    }
+    socketio.emit('admin_buzzer_update', buzzer_geraete[nr])
+
+@socketio.on('admin_test_buzzer')
+def on_admin_test_buzzer(data):
+    nr = data.get('nr')
+    if nr is not None and nr in buzzer_geraete and buzzer_geraete[nr].get('online'):
+        sid = buzzer_geraete[nr]['sid']
+        socketio.emit('test_buzzer', {'nr': nr}, to=sid)
+
+@socketio.on('admin_ota_start')
+def on_admin_ota_start(data):
+    nr = data.get('nr')  # None = alle
+    try:
+        server_ip = socket.gethostbyname(socket.gethostname())
+    except Exception:
+        server_ip = '127.0.0.1'
+    url = f'http://{server_ip}:5000/api/firmware/latest.bin'
+    if nr is not None:
+        info = buzzer_geraete.get(nr)
+        if info and info.get('online') and info.get('sid'):
+            socketio.emit('ota_start', {'url': url}, to=info['sid'])
+    else:
+        for info in buzzer_geraete.values():
+            if info.get('online') and info.get('sid'):
+                socketio.emit('ota_start', {'url': url}, to=info['sid'])
 
 @socketio.on('mod_starten')
 def on_mod_starten(data):
@@ -951,6 +1011,7 @@ def _cancel_popup_timer():
 @socketio.on('buzzer_gedrueckt')
 def on_buzzer(data):
     import time as _time
+    print(f"[BUZZER] buzzer_gedrueckt empfangen: {data}")
     nr = data.get('nr')
     eintrag = {'nr': nr, 'ms': data.get('ms')}
     neu = not any(e['nr'] == eintrag['nr'] for e in spiel_state['warteschlange'])
@@ -960,7 +1021,13 @@ def on_buzzer(data):
     if nr is not None:
         buzzer_zuletzt[nr] = _time.time()
         socketio.emit('buzzer_status_update', {'nr': nr, 'ts': buzzer_zuletzt[nr]})
-    socketio.emit('state_update', spiel_state)
+        # Admin-Karte aktualisieren (zeigt letzten Buzz)
+        if nr in buzzer_geraete:
+            buzzer_geraete[nr]['zuletzt_gedrückt'] = buzzer_zuletzt[nr]
+            socketio.emit('admin_buzzer_update', buzzer_geraete[nr])
+    # state_update NUR an Browser-Clients (ESP32-SIDs überspringen)
+    esp_sids = list(sid_zu_nr.keys())
+    socketio.emit('state_update', spiel_state, skip_sid=esp_sids if esp_sids else None)
     # Popup nur für den ersten Spieler in der Warteschlange anzeigen
     if neu and len(spiel_state['warteschlange']) == 1:
         _starte_popup_timer()
@@ -1370,6 +1437,52 @@ def system_logs_upload():
             return jsonify({"error": "Supabase-Bucket 'logs' fehlt. Bitte im Supabase-Dashboard anlegen (öffentlich, anon-Insert erlaubt)."}), 503
         return jsonify({"error": str(e)}), 502
 
+@app.route("/admin")
+def admin_page():
+    return send_from_directory(os.path.join(BASIS, "static"), "admin.html")
+
+@app.route("/api/buzzer/geraete")
+def buzzer_geraete_liste():
+    import time as _time
+    now = _time.time()
+    result = {}
+    for nr, info in buzzer_geraete.items():
+        result[str(nr)] = {**info, 'sekunden_seit_ping': round(now - info.get('zuletzt', now), 1)}
+    return jsonify(result)
+
+@app.route("/api/firmware/upload", methods=["POST"])
+def firmware_upload():
+    if "firmware" not in request.files:
+        return jsonify({"error": "Keine Datei"}), 400
+    f = request.files["firmware"]
+    if not f.filename.endswith(".bin"):
+        return jsonify({"error": "Nur .bin-Dateien erlaubt"}), 400
+    pfad = os.path.join(FIRMWARE_DIR, "latest.bin")
+    f.save(pfad)
+    return jsonify({"status": "ok", "groesse": os.path.getsize(pfad)})
+
+@app.route("/api/firmware/latest.bin")
+def firmware_download():
+    pfad = os.path.join(FIRMWARE_DIR, "latest.bin")
+    if not os.path.exists(pfad):
+        return jsonify({"error": "Keine Firmware vorhanden"}), 404
+    from flask import send_file
+    return send_file(pfad, as_attachment=True, download_name="latest.bin",
+                     mimetype="application/octet-stream")
+
+@app.route("/api/firmware/status")
+def firmware_status():
+    pfad = os.path.join(FIRMWARE_DIR, "latest.bin")
+    if os.path.exists(pfad):
+        import datetime
+        mtime = os.path.getmtime(pfad)
+        return jsonify({
+            "vorhanden": True,
+            "groesse": os.path.getsize(pfad),
+            "datum": datetime.datetime.fromtimestamp(mtime).strftime("%d.%m.%Y %H:%M"),
+        })
+    return jsonify({"vorhanden": False})
+
 @app.route("/einstellungen")
 def einstellungen_page():
     return send_from_directory(BASIS, "einstellungen.html")
@@ -1686,11 +1799,32 @@ def _deaktiviere_alten_buzzer_service():
     except Exception:
         pass
 
+def _starte_mdns():
+    """Macht diesen PC als schlagfertig.local im Netzwerk bekannt."""
+    try:
+        from zeroconf import ServiceInfo, Zeroconf
+        ip = socket.gethostbyname(socket.gethostname())
+        info = ServiceInfo(
+            "_http._tcp.local.",
+            "schlagfertig._http._tcp.local.",
+            addresses=[socket.inet_aton(ip)],
+            port=5000,
+            properties={"path": "/"},
+        )
+        zc = Zeroconf()
+        zc.register_service(info)
+        print(f"mDNS: schlagfertig.local → {ip}")
+    except ImportError:
+        print("mDNS nicht verfügbar (pip install zeroconf)")
+    except Exception as e:
+        print(f"mDNS Fehler: {e}")
+
 if __name__ == "__main__":
     print("Schlagfertig Server startet...")
     print("Erreichbar unter: http://schlagfertig.local:5000")
     _deaktiviere_alten_buzzer_service()
     _pruefe_flutter_rebuild_nach_start()
+    threading.Thread(target=_starte_mdns, daemon=True).start()
     starte_quiz()
     print("Wartebildschirm gestartet!")
     socketio.run(app, host="0.0.0.0", port=5000, debug=False, allow_unsafe_werkzeug=True)

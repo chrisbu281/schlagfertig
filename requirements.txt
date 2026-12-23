@@ -6,4 +6,5 @@ requests
 pygame
 python-socketio[client]
 websocket-client
+zeroconf
 rpi-lgpio

@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Party-Steuerzentrale</title>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;700&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#070a12; --panel:#0d1320; --line:#1a2535; --text:#cdd8e6; --dim:#637485;
+  --accent:#e8b33a; --ok:#3ddc97; --warn:#ff8a65;
+  --sz:clamp(13px,1.1vw,15px);
+}
+*{box-sizing:border-box}
+html{background:var(--bg);color:var(--text);font:var(--sz)/1.5 "JetBrains Mono",ui-monospace,monospace}
+body{margin:0;min-height:100vh;padding-bottom:60px}
+a{color:inherit;text-decoration:none}
+button{font:inherit;cursor:pointer}
+
+/* ── Header ──────────────────────────────────────────────────── */
+.header{
+  position:sticky;top:0;z-index:10;
+  background:var(--bg);border-bottom:1px solid var(--line);
+  display:flex;align-items:center;gap:16px;padding:14px 24px;
+}
+.brand{
+  font-family:"Chakra Petch";font-weight:700;font-size:16px;
+  letter-spacing:.2em;color:var(--accent);white-space:nowrap;
+}
+.brand small{font-weight:400;font-size:11px;color:var(--dim);letter-spacing:.1em;margin-left:8px}
+
+.scene-bar{
+  display:flex;align-items:center;gap:10px;margin-left:auto;
+  font-size:12px;color:var(--dim);
+}
+.scene-badge{
+  display:flex;align-items:center;gap:7px;
+  background:var(--panel);border:1px solid var(--line);
+  padding:6px 14px;border-radius:20px;font-size:12px;
+}
+.scene-dot{width:8px;height:8px;border-radius:50%;background:#3a4a5c;flex-shrink:0;transition:background .4s}
+.scene-dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.scene-name{color:var(--text);font-family:"Chakra Petch";letter-spacing:.1em;font-size:12px;text-transform:uppercase}
+
+.btn-idle{
+  background:none;border:1px solid var(--line);color:var(--dim);
+  padding:7px 14px;border-radius:4px;font-size:12px;white-space:nowrap;
+}
+.btn-idle:hover{border-color:var(--dim);color:var(--text)}
+
+.btn-display{
+  background:var(--accent);border:1px solid var(--accent);color:#111;
+  font-family:"Chakra Petch";font-weight:700;letter-spacing:.12em;
+  padding:7px 16px;border-radius:4px;font-size:12px;white-space:nowrap;
+}
+.btn-display:hover{filter:brightness(1.1)}
+
+/* ── Verbindungs-Status ──────────────────────────────────────── */
+.conn-bar{
+  padding:7px 24px;background:#07080f;border-bottom:1px solid var(--line);
+  font-size:11px;color:var(--dim);display:flex;align-items:center;gap:8px;
+}
+.conn-bar i{width:7px;height:7px;border-radius:50%;background:#3a4a5c;display:inline-block;flex-shrink:0}
+.conn-bar.on{color:var(--ok)}.conn-bar.on i{background:var(--ok)}
+.conn-bar.off{color:#ff7070}.conn-bar.off i{background:#ff7070}
+
+/* ── Haupt-Layout ────────────────────────────────────────────── */
+.main{max-width:1140px;margin:0 auto;padding:28px 20px}
+.section-title{
+  font-family:"Chakra Petch";font-size:11px;letter-spacing:.35em;
+  color:var(--dim);text-transform:uppercase;margin-bottom:16px;
+  display:flex;align-items:center;gap:12px;
+}
+.section-title::after{content:"";flex:1;height:1px;background:var(--line)}
+
+/* ── Spiele-Grid ─────────────────────────────────────────────── */
+.game-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px;margin-bottom:36px}
+.game-card{
+  background:var(--panel);border:1px solid var(--line);border-radius:8px;
+  padding:20px;display:flex;flex-direction:column;gap:14px;
+  transition:border-color .2s;
+  position:relative;overflow:hidden;
+}
+.game-card::before{
+  content:"";position:absolute;top:0;left:0;right:0;height:3px;
+  background:var(--card-accent,var(--accent));
+  opacity:.6;
+}
+.game-card.active{border-color:rgba(232,179,58,.4)}
+.game-card.active::before{opacity:1}
+.game-card.disabled{opacity:.45}
+
+.card-head{display:flex;align-items:center;gap:12px}
+.card-icon{font-size:28px;line-height:1;width:40px;text-align:center}
+.card-title{font-family:"Chakra Petch";font-size:15px;font-weight:700;letter-spacing:.1em;color:var(--text)}
+.card-sub{font-size:12px;color:var(--dim);margin-top:1px}
+.card-desc{font-size:12px;color:var(--dim);line-height:1.6}
+.card-status{
+  font-size:11px;color:var(--ok);font-family:"Chakra Petch";letter-spacing:.1em;
+  opacity:0;transition:opacity .3s;
+}
+.card-status.show{opacity:1}
+
+.card-actions{display:flex;gap:8px;flex-wrap:wrap}
+.btn{background:none;border:1px solid var(--line);color:var(--dim);padding:9px 14px;border-radius:4px;font-size:12px}
+.btn:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#111;font-family:"Chakra Petch";font-weight:700;letter-spacing:.1em}
+.btn.pri:hover:not(:disabled){filter:brightness(1.1)}
+.btn.sec{border-color:#2a3d55;color:var(--dim)}
+.btn.sec:hover:not(:disabled){border-color:var(--dim);color:var(--text)}
+.btn:disabled{opacity:.35;cursor:not-allowed}
+
+/* ── Quick-Links ─────────────────────────────────────────────── */
+.links-grid{display:flex;flex-wrap:wrap;gap:10px}
+.link-chip{
+  display:flex;align-items:center;gap:7px;
+  background:var(--panel);border:1px solid var(--line);
+  padding:9px 14px;border-radius:4px;font-size:12px;color:var(--dim);
+  cursor:pointer;transition:border-color .15s,color .15s;
+}
+.link-chip:hover{border-color:var(--dim);color:var(--text)}
+.link-chip .chip-icon{font-size:14px}
+
+/* ── Info-Box ─────────────────────────────────────────────────── */
+.info-box{
+  background:rgba(232,179,58,.06);border:1px solid rgba(232,179,58,.18);
+  border-radius:6px;padding:14px 16px;font-size:12px;color:rgba(232,179,58,.7);
+  line-height:1.6;margin-top:8px;
+}
+
+/* ── Game-Overlay ────────────────────────────────────────────── */
+#game-overlay{
+  display:none;
+  position:fixed;inset:0;z-index:100;
+  flex-direction:column;
+  background:var(--bg);
+}
+#game-overlay.open{display:flex}
+
+.game-topbar{
+  display:flex;align-items:center;gap:10px;flex-shrink:0;
+  padding:11px 20px;
+  background:var(--panel);border-bottom:1px solid var(--line);
+  flex-wrap:wrap;
+}
+.btn-back{
+  display:flex;align-items:center;gap:7px;
+  background:none;border:1px solid var(--line);color:var(--dim);
+  padding:7px 14px;border-radius:4px;font-size:12px;white-space:nowrap;
+  transition:border-color .15s,color .15s;
+}
+.btn-back:hover{border-color:var(--dim);color:var(--text)}
+
+.game-topbar-title{
+  display:flex;align-items:center;gap:9px;
+  font-family:"Chakra Petch";font-weight:700;letter-spacing:.12em;font-size:14px;
+}
+.game-topbar-title .g-icon{font-size:20px;line-height:1}
+
+.btn-beamer{
+  background:var(--accent);border:1px solid var(--accent);color:#111;
+  font-family:"Chakra Petch";font-weight:700;letter-spacing:.12em;
+  padding:7px 18px;border-radius:4px;font-size:12px;white-space:nowrap;
+  transition:filter .15s,background .2s,color .2s;
+}
+.btn-beamer:hover{filter:brightness(1.1)}
+.btn-beamer.on-air{
+  background:var(--ok);border-color:var(--ok);color:#0a1a12;
+}
+
+.game-topbar .scene-bar{margin-left:auto}
+
+#game-frame{
+  flex:1;border:none;background:#000;display:block;min-height:0;
+}
+
+@media(max-width:700px){
+  .header{flex-wrap:wrap;gap:10px}
+  .scene-bar{margin-left:0;width:100%;justify-content:flex-end}
+  .game-topbar{gap:8px}
+  .game-topbar .scene-bar{display:none}
+}
+</style>
+</head>
+<body>
+
+<!-- ── Haupt-Header ───────────────────────────────────────────── -->
+<div class="header">
+  <div class="brand">PARTY HUB <small>STEUERZENTRALE</small></div>
+  <div class="scene-bar">
+    <div class="scene-badge">
+      <div class="scene-dot" id="conn-dot"></div>
+      <span>Beamer:</span>
+      <span class="scene-name" id="scene-name">–</span>
+    </div>
+    <button class="btn-idle" onclick="showScene('idle')" title="Wartescreen auf dem Beamer zeigen">⬛ Wartescreen</button>
+    <button class="btn-display" onclick="openDisplay()">Display öffnen ↗</button>
+  </div>
+</div>
+
+<div class="conn-bar off" id="conn-bar">
+  <i></i><span id="conn-text">Verbinde mit Server …</span>
+</div>
+
+<!-- ── Haupt-Inhalt ───────────────────────────────────────────── -->
+<div class="main">
+
+  <div class="section-title">Spiele</div>
+  <div class="game-grid">
+
+    <!-- Zufallsgenerator ────────────────────────────────── -->
+    <div class="game-card" id="card-zufall" style="--card-accent:#3ddc97">
+      <div class="card-head">
+        <div class="card-icon">🎲</div>
+        <div>
+          <div class="card-title">Zufallsgenerator</div>
+          <div class="card-sub">Spieler auswählen &amp; Teams einteilen</div>
+        </div>
+      </div>
+      <div class="card-desc">Spieler in den Topf werfen, zufällig ziehen oder Teams bilden. Steuerung läuft im Browser, Ergebnis auf dem Beamer.</div>
+      <div class="card-status" id="status-zufall">▶ Läuft auf Beamer</div>
+      <div class="card-actions">
+        <button class="btn pri" onclick="openGame('zufall')">▶ Öffnen</button>
+      </div>
+    </div>
+
+    <!-- 100 Leute gefragt ────────────────────────────────── -->
+    <div class="game-card" id="card-100leute" style="--card-accent:#4da3ff">
+      <div class="card-head">
+        <div class="card-icon">💯</div>
+        <div>
+          <div class="card-title">100 Leute gefragt</div>
+          <div class="card-sub">Family-Feud – Antworten erraten</div>
+        </div>
+      </div>
+      <div class="card-desc">Zwei Teams treten gegeneinander an und müssen erraten, was die häufigsten Antworten einer Umfrage sind.</div>
+      <div class="card-status" id="status-100leute">▶ Läuft auf Beamer</div>
+      <div class="card-actions">
+        <button class="btn pri" onclick="openGame('100leute')">▶ Öffnen</button>
+        <button class="btn sec" onclick="openTab('/100leute/buzz/A')">Buzzer A ↗</button>
+        <button class="btn sec" onclick="openTab('/100leute/buzz/B')">Buzzer B ↗</button>
+      </div>
+    </div>
+
+    <!-- Bibel-Quiz ──────────────────────────────────────── -->
+    <div class="game-card" id="card-quiz" style="--card-accent:#c77dff">
+      <div class="card-head">
+        <div class="card-icon">✝️</div>
+        <div>
+          <div class="card-title">Bibel-Quiz</div>
+          <div class="card-sub">32 Fragen – Kahoot-Stil</div>
+        </div>
+      </div>
+      <div class="card-desc">Spieler verbinden sich per QR-Code mit dem Handy. Der Beamer zeigt Fragen und Ergebnisse. Moderation über die Admin-Seite.</div>
+      <div class="card-status" id="status-quiz">▶ Läuft auf Beamer</div>
+      <div class="card-actions">
+        <button class="btn pri" onclick="openGame('quiz')">▶ Öffnen</button>
+      </div>
+    </div>
+
+    <!-- Agentenspiel ────────────────────────────────────── -->
+    <div class="game-card" id="card-agentenspiel" style="--card-accent:#ff6b6b">
+      <div class="card-head">
+        <div class="card-icon">🕵️</div>
+        <div>
+          <div class="card-title">Operation Silvester</div>
+          <div class="card-sub">Agentenspiel via Telegram</div>
+        </div>
+      </div>
+      <div class="card-desc">Gäste melden sich per Telegram an, bekommen eine Agenten-Identität und spionieren sich gegenseitig aus. Enthüllung auf dem Beamer.</div>
+      <div class="card-status" id="status-agentenspiel">▶ Läuft auf Beamer</div>
+      <div class="card-actions">
+        <button class="btn pri" onclick="openGame('agentenspiel')">▶ Öffnen</button>
+      </div>
+    </div>
+
+    <!-- + Neues Spiel ────────────────────────────────────── -->
+    <!-- ANLEITUNG FÜR NEUE SPIELE (als Kommentar, damit du es leicht findest):
+         1. GAMES-Objekt im Script unten um Eintrag erweitern:
+              meinspiel: { title:'Mein Spiel', icon:'🎮', ctrl:'/meinspiel', scene:'meinspiel' }
+         2. Karte hier im HTML hinzufügen (copy-paste von oben, openGame('meinspiel'))
+         3. Iframe in party_display.html hinzufügen
+         4. Route in party_app.py hinzufügen
+         Das wars – der Back-Button und der Beamer-Button funktionieren automatisch. -->
+
+  </div>
+
+  <!-- ── Quick Links ──────────────────────────────────────── -->
+  <div class="section-title">Schnell-Links</div>
+  <div class="links-grid">
+    <div class="link-chip" onclick="openTab('/100leute/buzz/A')"><span class="chip-icon">🔵</span> Buzzer Team A</div>
+    <div class="link-chip" onclick="openTab('/100leute/buzz/B')"><span class="chip-icon">🔴</span> Buzzer Team B</div>
+    <div class="link-chip" onclick="openDisplay()"><span class="chip-icon">📺</span> Display öffnen</div>
+    <div class="link-chip" onclick="showScene('idle')"><span class="chip-icon">⬛</span> Beamer → Wartescreen</div>
+  </div>
+
+  <div class="info-box" style="margin-top:24px">
+    <strong>Setup:</strong>
+    Display-Fenster auf dem Beamer öffnen → <code>localhost:5000/display</code>.
+    Einmal dort klicken zum Aktivieren. Dann hier Spiel öffnen, einrichten, und auf
+    <strong>Auf Beamer zeigen</strong> drücken. Zurück → Beamer springt automatisch auf Wartescreen.<br>
+    <strong>Offline-Modus:</strong> Falls kein Internet → <code>socket.io.min.js</code> in den Projektordner legen.
+  </div>
+
+</div>
+
+<!-- ── Game-Overlay ──────────────────────────────────────────── -->
+<div id="game-overlay">
+  <div class="game-topbar">
+    <button class="btn-back" onclick="goBack()">← Zurück</button>
+    <div class="game-topbar-title">
+      <span class="g-icon" id="game-icon"></span>
+      <span id="game-title"></span>
+    </div>
+    <button class="btn-beamer" id="btn-beamer" onclick="sendToBeamer()">▶ Auf Beamer zeigen</button>
+    <div class="scene-bar">
+      <div class="scene-badge">
+        <div class="scene-dot" id="conn-dot-2"></div>
+        <span>Beamer:</span>
+        <span class="scene-name" id="scene-name-2">–</span>
+      </div>
+      <button class="btn-idle" onclick="showScene('idle')" title="Wartescreen">⬛ Wartescreen</button>
+    </div>
+  </div>
+  <iframe id="game-frame" src="" allow="autoplay; camera; microphone"></iframe>
+</div>
+
+<script src="/sio.js"></script>
+<script>
+// ── Spielkonfiguration ────────────────────────────────────────
+const GAMES = {
+  zufall:       { title: 'Zufallsgenerator',    icon: '🎲', ctrl: '/zufall?ctrl=1',              scene: 'zufall' },
+  '100leute':   { title: '100 Leute gefragt',   icon: '💯', ctrl: '/moderator/100leute',         scene: '100leute' },
+  quiz:         { title: 'Bibel-Quiz',           icon: '✝️', ctrl: 'http://localhost:8080/admin', scene: 'quiz' },
+  agentenspiel: { title: 'Operation Silvester',  icon: '🕵️', ctrl: 'http://localhost:8090',      scene: 'agentenspiel' },
+};
+
+const LABELS = { idle: 'Wartescreen', zufall: 'Zufallsgenerator', '100leute': '100 Leute', quiz: 'Bibel-Quiz', agentenspiel: 'Agentenspiel' };
+
+let hub = null;
+let connected = false;
+let currentScene = 'idle';
+let activeGame = null;
+
+// ── SocketIO verbinden ────────────────────────────────────────
+function connect() {
+  if (typeof io === 'undefined') { setTimeout(connect, 500); return; }
+  hub = io('/hub');
+  hub.on('connect',    () => { connected = true;  setConnStatus(true); });
+  hub.on('disconnect', () => { connected = false; setConnStatus(false); });
+  hub.on('scene', data => { if (data?.name) updateSceneUI(data.name); });
+}
+connect();
+
+function setConnStatus(on) {
+  document.getElementById('conn-bar').className = 'conn-bar ' + (on ? 'on' : 'off');
+  document.getElementById('conn-text').textContent = on ? 'Mit Server verbunden' : 'Verbindung unterbrochen …';
+  ['conn-dot', 'conn-dot-2'].forEach(id => {
+    document.getElementById(id).className = 'scene-dot ' + (on ? 'on' : '');
+  });
+}
+
+function updateSceneUI(name) {
+  currentScene = name;
+  const label = LABELS[name] || name;
+  document.getElementById('scene-name').textContent = label;
+  document.getElementById('scene-name-2').textContent = label;
+
+  // Aktive Karte hervorheben
+  document.querySelectorAll('.game-card').forEach(c => c.classList.remove('active'));
+  const card = document.getElementById('card-' + name);
+  if (card) card.classList.add('active');
+
+  // Status-Labels zeigen
+  document.querySelectorAll('.card-status').forEach(s => s.classList.remove('show'));
+  const st = document.getElementById('status-' + name);
+  if (st) st.classList.add('show');
+
+  // Beamer-Button im Overlay aktualisieren
+  refreshBeamerBtn();
+}
+
+function refreshBeamerBtn() {
+  if (!activeGame) return;
+  const btn = document.getElementById('btn-beamer');
+  const onAir = currentScene === GAMES[activeGame].scene;
+  btn.className = 'btn-beamer' + (onAir ? ' on-air' : '');
+  btn.textContent = onAir ? '✓ Läuft auf Beamer' : '▶ Auf Beamer zeigen';
+}
+
+// ── Szene senden ─────────────────────────────────────────────
+function showScene(name) {
+  if (!hub) return;
+  hub.emit('show_scene', { name });
+}
+
+// ── Game-Overlay öffnen ───────────────────────────────────────
+function openGame(key) {
+  const g = GAMES[key];
+  if (!g) return;
+  activeGame = key;
+
+  document.getElementById('game-icon').textContent = g.icon;
+  document.getElementById('game-title').textContent = g.title;
+  document.getElementById('game-frame').src = g.ctrl;
+  refreshBeamerBtn();
+
+  document.getElementById('game-overlay').classList.add('open');
+  document.body.style.overflow = 'hidden';
+}
+
+// ── Auf Beamer senden ─────────────────────────────────────────
+function sendToBeamer() {
+  if (!activeGame) return;
+  showScene(GAMES[activeGame].scene);
+}
+
+// ── Zurück zur Übersicht ──────────────────────────────────────
+function goBack() {
+  showScene('idle');
+  document.getElementById('game-overlay').classList.remove('open');
+  document.body.style.overflow = '';
+  // Iframe entladen damit laufende Prozesse stoppen
+  setTimeout(() => {
+    document.getElementById('game-frame').src = '';
+    activeGame = null;
+  }, 300);
+}
+
+// ── Hilfsfunktionen ───────────────────────────────────────────
+function openTab(url) {
+  window.open(url, '_blank');
+}
+
+function openDisplay() {
+  window.open('/display', 'party-display',
+    'width=1280,height=720,toolbar=0,menubar=0,location=0,status=0');
+}
+</script>
+</body>
+</html>

@@ -364,18 +364,28 @@ function renderSetup(el, teams, cfg) {
 
   <div class="karte">
     <div class="karte-title">Spielkonfiguration</div>
-    <div class="setup-reihe">
+    <div class="setup-reihe" style="margin-bottom:12px">
       <div style="flex:1">
         <div class="inp-label">Runden</div>
         <input class="inp" id="inp-runden" type="number" min="1" max="10" value="${cfg.runden||3}">
       </div>
-      <div style="flex:1">
-        <div class="inp-label">FF Timer Runde 1 (s)</div>
-        <input class="inp" id="inp-ff1" type="number" min="10" max="60" value="${cfg.ff_zeit1||20}">
-      </div>
-      <div style="flex:1">
-        <div class="inp-label">FF Timer Runde 2 (s)</div>
-        <input class="inp" id="inp-ff2" type="number" min="10" max="60" value="${cfg.ff_zeit2||25}">
+    </div>
+    <label style="display:flex;align-items:center;gap:10px;cursor:pointer;margin-bottom:10px">
+      <input type="checkbox" id="inp-ff-aktiv" ${cfg.ff_aktiv!==false?'checked':''}
+        style="width:18px;height:18px;accent-color:#f59e0b;cursor:pointer;flex-shrink:0"
+        onchange="document.getElementById('ff-timer-felder').style.display=this.checked?'block':'none'">
+      <span style="font-size:14px;font-weight:600">⚡ Fast Five Runde spielen</span>
+    </label>
+    <div id="ff-timer-felder" style="${cfg.ff_aktiv!==false?'':'display:none'}">
+      <div class="setup-reihe">
+        <div style="flex:1">
+          <div class="inp-label">FF Timer Runde 1 (s)</div>
+          <input class="inp" id="inp-ff1" type="number" min="10" max="60" value="${cfg.ff_zeit1||20}">
+        </div>
+        <div style="flex:1">
+          <div class="inp-label">FF Timer Runde 2 (s)</div>
+          <input class="inp" id="inp-ff2" type="number" min="10" max="60" value="${cfg.ff_zeit2||25}">
+        </div>
       </div>
     </div>
   </div>
@@ -415,7 +425,7 @@ function renderSetup(el, teams, cfg) {
     <div id="fragen-meldung" style="margin-top:10px;font-size:12px;color:#4ade80;min-height:16px"></div>
   </div>
 
-  <button class="btn gelb" onclick="beamerStarten()">📺 Beamer starten</button>
+  <a href="/100leute/setup" class="btn dunkel" style="text-align:center;text-decoration:none;margin-bottom:4px">🧙 Einrichtungsassistent</a>
   <button class="btn primaer" onclick="spielStarten()">▶ Spiel starten</button>
   <a href="/editor" style="display:block;text-align:center;margin-top:12px;font-size:13px;color:rgba(255,255,255,.35);text-decoration:none">← Startseite</a>
   `;
@@ -425,6 +435,7 @@ function holzeSetupDaten() {
   return {
     config: {
       runden:    parseInt(document.getElementById('inp-runden')?.value)||3,
+      ff_aktiv:  document.getElementById('inp-ff-aktiv')?.checked ?? true,
       ff_timer:  true,
       ff_zeit1:  parseInt(document.getElementById('inp-ff1')?.value)||20,
       ff_zeit2:  parseInt(document.getElementById('inp-ff2')?.value)||25,
@@ -471,18 +482,6 @@ function renderBuzzerduell(el, teams) {
   }
 
   const antworten = af.antworten || [];
-  let boardHtml = '<div class="mod-board" style="margin-bottom:12px">';
-  antworten.forEach((a, i) => {
-    const vonKlasse = a.auf ? (a.von ? 'von-'+a.von.toLowerCase() : 'auf') : '';
-    boardHtml += `
-    <div class="mod-tile ${a.auf?'auf':''} ${vonKlasse}" title="${escHtml(a.text)} (${a.punkte} Pts)">
-      <span class="mt-nr">${i+1}</span>
-      <span class="mt-text">${escHtml(a.text)}</span>
-      <span class="mt-pkt">${a.punkte}</span>
-      ${a.auf ? '<span class="mt-auf">✓</span>' : ''}
-    </div>`;
-  });
-  boardHtml += '</div>';
 
   // Determine duell state
   const erster   = d.erster_team || null; // who buzzed first ('A'/'B'/null)
@@ -530,6 +529,7 @@ function renderBuzzerduell(el, teams) {
         </button>
       </div>
       <div style="font-size:11px;color:rgba(255,255,255,.18);margin-top:10px">Buzzer drücken – oder oben antippen</div>
+      <div style="font-size:11px;color:rgba(255,255,255,.12);margin-top:4px">⌨ Leertaste = ${escHtml(teamA)} · Enter = ${escHtml(teamB)}</div>
     </div>`;
   } else if (d.gewinner) {
     // Both answered – winner determined
@@ -591,15 +591,21 @@ function renderBuzzerduell(el, teams) {
     <div class="karte-title">Frage</div>
     <div style="font-size:16px;font-weight:700;line-height:1.4">${escHtml(af.frage)}</div>
   </div>
-  <div class="karte">
-    <div class="karte-title">Antworten (Moderator-Sicht)</div>
-    ${boardHtml}
-  </div>
   ${activeHtml}`;
 }
 
 function frageFreigeben() { emit('frage_freigeben'); }
 function simBuzzer(team) { emit('sim_buzzer', {team}); }
+
+// Keyboard-Shortcuts: Leertaste = Team A buzzen, Enter = Team B buzzen
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+  if (S?.phase !== 'buzzerduell') return;
+  const d = S?.duell || {};
+  if (!d.buzzer_offen || d.erster_team) return;
+  if (e.code === 'Space') { e.preventDefault(); simBuzzer('A'); toast('⌨ ' + (S?.teams?.A?.name || 'Team A') + ' gebuzzt'); }
+  if (e.code === 'Enter') { e.preventDefault(); simBuzzer('B'); toast('⌨ ' + (S?.teams?.B?.name || 'Team B') + ' gebuzzt'); }
+});
 function duellAntwort(team, val) {
   const idx = (val === '' || val === -1 || val === '-1') ? -1 : parseInt(val);
   emit('duell_antwort', {team, idx});
@@ -665,6 +671,10 @@ function renderHauptrunde(el, teams) {
     </div>
   </div>
 
+  ${(af && af.antworten && af.antworten.some(a => !a.auf)) ? `
+  <button class="btn dunkel" style="width:100%;border-color:rgba(255,255,255,.12);font-size:13px;padding:12px;margin-top:4px"
+    onclick="restAufdecken()">🃏 Alle restlichen Antworten aufdecken</button>` : ''}
+
   <div style="font-size:12px;color:rgba(255,255,255,.3);text-align:center;padding:4px">
     Topf: ${S.rundentopf||0} Pts
   </div>
@@ -673,6 +683,7 @@ function renderHauptrunde(el, teams) {
 
 function aufdecken(idx) { emit('hauptrunde_aufdecken', {idx}); }
 function strike() { emit('hauptrunde_strike'); }
+function restAufdecken() { emit('hauptrunde_rest_aufdecken'); }
 
 // ══ STEHLEN-PHASE ══
 function renderStehlen(el, teams) {

@@ -1,4 +1,6 @@
 node_modules/
+agentenspiel/einstellungen.ini
+agentenspiel/static/flucht.mp4
 package-lock.json
 package.json
 __pycache__/
@@ -7,3 +9,4 @@ __pycache__/
 env/
 .env
 installierte_spiele.json
+buzzer_firmware/config.h
