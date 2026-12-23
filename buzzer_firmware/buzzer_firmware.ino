@@ -156,8 +156,13 @@ void sendHeartbeat() {
   JsonObject data = doc.to<JsonObject>();
   data["nr"]      = BUZZER_NR;
   data["rssi"]    = WiFi.RSSI();
+  #ifdef USB_BETRIEB
+  data["laedt"]   = false;
+  data["voll"]    = false;
+  #else
   data["laedt"]   = (digitalRead(PIN_CHRG)  == LOW);
   data["voll"]    = (digitalRead(PIN_STDBY) == LOW);
+  #endif
   data["version"] = FIRMWARE_VERSION;
   sendSioEvent("buzzer_ping", doc);
 }
@@ -425,6 +430,9 @@ void ledAktualisieren() {
       break;
 
     case Status::BEREIT: {
+      #ifdef USB_BETRIEB
+      led(false, true, false); // Grün = bereit (kein Akku)
+      #else
       bool laedt = (digitalRead(PIN_CHRG)  == LOW);
       bool voll  = (digitalRead(PIN_STDBY) == LOW);
       if (laedt && !voll) {
@@ -438,6 +446,7 @@ void ledAktualisieren() {
       } else {
         led(false, true, false); // Grün = bereit
       }
+      #endif
       break;
     }
 
