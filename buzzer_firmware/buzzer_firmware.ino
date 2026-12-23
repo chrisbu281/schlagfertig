@@ -660,8 +660,18 @@ void loop() {
       Serial.print("Server IP (config.h): ");
       Serial.println(serverIP);
       #else
-      // Fallback: feste IP muss in config.h eingetragen sein
-      Serial.println("Fehler: SERVER_IP nicht definiert!");
+      // mDNS-Suche
+      IPAddress mdnsIP;
+      if (WiFi.hostByName((String(MDNS_HOST) + ".local").c_str(), mdnsIP)) {
+        serverIP = mdnsIP.toString();
+        Serial.print("mDNS gefunden: ");
+        Serial.println(serverIP);
+      } else if (jetzt - mdnsStartZeit < MDNS_TIMEOUT) {
+        // Noch warten, nächster Loop-Durchlauf
+      } else {
+        Serial.println("mDNS Timeout – bitte SERVER_IP in config.h eintragen");
+        mdnsStartZeit = jetzt; // Nochmal versuchen
+      }
       #endif
       if (serverIP.length() > 0) {
         ws.onEvent(wsEvent);
